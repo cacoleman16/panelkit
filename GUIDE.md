@@ -357,9 +357,25 @@ Historical placebo with injected multiplicative lift on your real panel, across
 the methods you ask for. Returns a report with:
 
 - **MDE three ways**: `% lift`, `absolute` per-period, and `cumulative` over the
-  window, at the target power and α. These are point values. The uncertainty
-  view is the estimate-accuracy panel: the (1 − α) range of the estimated lift
-  across historical windows at each injected lift (`est_lo` / `est_hi`).
+  window, plus a percentile interval on the estimated lift.
+  - **% is read per window.** Each placebo window's estimated effect is divided
+    by *that window's own* treated level: the treated markets' mean over its
+    test periods, which is what the injected lift multiplies. A single
+    full-history average would skew the % estimates on a trending or seasonal
+    panel, reading too high for windows above that average and too low below
+    it. On an outcome with no stable level (~zero or changing sign, e.g. an
+    all-zero or demeaned panel), "% of baseline" is undefined and the
+    `est_mean`/`est_lo`/`est_hi` readouts are NaN. Power and `mde_pct` are
+    unaffected.
+  - **Absolute and cumulative use the most recent level.** `mde_pct` is
+    converted at the treated markets' mean over the **last `test_len` periods**
+    of history (the most recent placebo window), because the test you are
+    planning runs next, not at the history's average:
+    `absolute = mde_pct × that level` (per period, per treated market) and
+    `cumulative = absolute × treated markets × test_len`. This anchor does not
+    move with `lookback`, which only picks the windows that form the noise
+    distribution. If the test will run at a different level than the recent one
+    (a seasonal peak, say), multiply `mde_pct` by the level you expect instead.
 - a **0–100 confidence score**, a one-line **verdict**, and plain-language
   **warnings** (weak fit, volatility, seasonality, holdout, donor count).
 - `rep.summary()` (text) and `rep.plot(path)` (3-panel figure: power curves,
@@ -577,8 +593,8 @@ cells are flagged so you can grow or merge them before spending.
 ### What the design layer gives you
 
 Multi-method power (SC/ASC/SDID plus a weighted-average **ensemble** and a
-naive-DiD baseline), MDE in %/absolute/cumulative, an explicit 0–100
-confidence score + one-line verdict, seasonality/stability/holdout guardrails with
-plain-English warnings, a specification-tradeoff sweep, multi-cell designs,
-**post-test evaluation** (`evaluate()`), and publication-clean figures out of the
-box.
+naive-DiD baseline), MDE in %/absolute/cumulative plus a percentile interval on
+the estimated lift, an explicit 0–100 confidence score + one-line verdict,
+seasonality/stability/holdout guardrails with plain-English warnings, a
+specification-tradeoff sweep, multi-cell designs, **post-test evaluation**
+(`evaluate()`), and publication-clean figures out of the box.

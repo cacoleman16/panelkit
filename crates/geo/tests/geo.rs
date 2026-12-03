@@ -350,6 +350,139 @@ fn donor_weight_bounds_change_the_power_curve() {
     assert!(capped.se_null.is_finite());
 }
 
+/// A panel on a strong common linear trend: every market's level rises ~30×
+/// over the history, so a test window's level is far from the full-history mean.
+/// Market 0 is a 50/50 mix of two donors (an exact fit for every method).
+fn trending_panel(n: usize, t: usize, seed: u64) -> Mat {
+    let mut rng = Xoshiro256pp::seed_from_u64(seed);
+    let mut y = Mat::zeros(n, t);
+    for u in 1..n {
+        let intercept = 5.0 + 2.0 * u as f64;
+        let slope = 4.0 + 0.3 * u as f64;
+        for p in 0..t {
+            y.set(u, p, intercept + slope * p as f64 + 0.5 * rng.next_normal());
+        }
+    }
+    for p in 0..t {
+        let base = 0.5 * y.get(1, p) + 0.5 * y.get(2, p);
+        y.set(0, p, base + 0.5 * rng.next_normal());
+    }
+    y
+}
+
+/// Mean over treated units and periods `[s, end)`.
+fn treated_level(y: &Mat, treated: &[usize], s: usize, end: usize) -> f64 {
+    let mut sum = 0.0;
+    for &u in treated {
+        for p in s..end {
+            sum += y.get(u, p);
+        }
+    }
+    sum / (treated.len() * (end - s)) as f64
+}
+
+#[test]
+fn est_pct_is_unbiased_on_a_trending_panel() {
+    // On a trend, the windows sit well above the full-history mean on average
+    // (they start after `min_pre`), so scaling every window's ATT by that one
+    // mean inflates the % estimate (~13% read for a 10% lift here). Each window
+    // must be read against its own level.
+    let (n, t, test_len, min_pre) = (12, 60, 8, 20);
+    let y = trending_panel(n, t, 21);
+    let treated = [0];
+    let lifts = vec![0.0, 0.05, 0.10, 0.20];
+
+    let single = power_curve(
+        &y,
+        &treated,
+        test_len,
+        &lifts,
+        Method::Sc,
+        0.10,
+        0.8,
+        min_pre,
+        None,
+        FitOptions::default(),
+    );
+    let (ensemble, _) = power_curve_ensemble(
+        &y,
+        &treated,
+        test_len,
+        &lifts,
+        0.10,
+        0.8,
+        min_pre,
+        None,
+        &[Method::Sc, Method::Asc, Method::Sdid],
+        None,
+        FitOptions::default(),
+    );
+
+    let recent = treated_level(&y, &treated, t - test_len, t);
+    for pr in [&single, &ensemble] {
+        let name = pr.method.name();
+        for p in &pr.points {
+            assert!(
+                (p.est_pct_mean - p.lift_pct).abs() < 0.005,
+                "{name}: mean est {:.4} at true lift {:.2} (biased by the baseline)",
+                p.est_pct_mean,
+                p.lift_pct
+            );
+            assert!(
+                p.est_pct_lo <= p.est_pct_mean && p.est_pct_mean <= p.est_pct_hi,
+                "{name}: CI [{}, {}] excludes mean {}",
+                p.est_pct_lo,
+                p.est_pct_hi,
+                p.est_pct_mean
+            );
+        }
+        // The absolute readouts are anchored to the most recent window's level
+        // (the last `test_len` periods), not the full-history mean.
+        let m = pr.mde_pct.expect("a near-perfect fit reaches target power");
+        let abs = pr.mde_abs_per_period.unwrap();
+        let cum = pr.mde_cumulative.unwrap();
+        assert!(
+            (abs - m * recent).abs() <= 1e-9 * recent,
+            "{name}: abs MDE {abs} != mde {m} × recent level {recent}"
+        );
+        let want_cum = m * recent * treated.len() as f64 * test_len as f64;
+        assert!(
+            (cum - want_cum).abs() <= 1e-9 * want_cum,
+            "{name}: cumulative MDE {cum} != {want_cum}"
+        );
+    }
+}
+
+#[test]
+fn est_pct_is_nan_when_the_baseline_changes_sign() {
+    // A demeaned outcome: window levels straddle zero, so "% of baseline" is
+    // undefined. Power is still well-defined; the % readout must be NaN rather
+    // than an ATT divided by a near-zero window level.
+    let mut y = geo_panel(15, 60, 13);
+    for u in 0..y.rows() {
+        let mean = (0..y.cols()).map(|p| y.get(u, p)).sum::<f64>() / y.cols() as f64;
+        for p in 0..y.cols() {
+            y.set(u, p, y.get(u, p) - mean);
+        }
+    }
+    let pr = power_curve(
+        &y,
+        &[0],
+        10,
+        &[0.0, 0.10],
+        Method::Sc,
+        0.10,
+        0.8,
+        20,
+        None,
+        FitOptions::default(),
+    );
+    for p in &pr.points {
+        assert!(p.power.is_finite());
+        assert!(p.est_pct_mean.is_nan() && p.est_pct_lo.is_nan() && p.est_pct_hi.is_nan());
+    }
+}
+
 /// The detection threshold controls false positives for the *upcoming* test at
 /// any window count: at lift 0, the share of historical windows flagged never
 /// exceeds α, and with too few windows to reach level α nothing is flagged.

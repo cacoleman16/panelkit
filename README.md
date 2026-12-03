@@ -312,11 +312,10 @@ What you get out of the box:
   panel (not an assumed variance), across **SC, ASC, SDID, demeaned SC
   (Ferman-Pinto) and robust SC** with a recommended method, plus a naive-DiD
   baseline for improvement-over-naive.
-- **MDE three ways** — minimum detectable effect (at your target power and α) as
-  a **% lift**, an **absolute** per-period change, and the **cumulative**
-  incremental over the whole window. These are point values; for uncertainty,
-  the power figure shows the (1 − α) range of the *estimated* lift across
-  historical windows at each injected lift.
+- **MDE three ways** — minimum detectable effect as a **% lift**, an **absolute**
+  per-period change, and the **cumulative** incremental over the whole window
+  (both converted at the most recent level), plus a percentile interval on the
+  estimated lift.
 - **Real-world guardrails** — seasonality detection, a pre-period **stability**
   score, **holdout** share, and plain-language **warnings** when the design is
   risky (weak fit, too few donors, short history, volatile markets).
