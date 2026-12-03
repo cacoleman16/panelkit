@@ -374,6 +374,7 @@ pub fn fit_mcnnm(
 #[pyfunction]
 #[pyo3(signature = (series, kind="block", block_len=4, n_reps=2000, seed=0, level=0.95))]
 pub fn bootstrap_mean(
+    py: Python<'_>,
     series: Vec<f64>,
     kind: &str,
     block_len: usize,
@@ -387,15 +388,16 @@ pub fn bootstrap_mean(
     validate::check_min_count("block_len", block_len, 1)?;
     validate::check_min_count("n_reps", n_reps, 1)?;
     validate::check_unit_interval("level", level)?;
-    let (ci, _draws) = match kind {
-        "block" => block_bootstrap_mean(&series, block_len, n_reps, seed, level),
-        "stationary" => stationary_bootstrap_mean(&series, block_len, n_reps, seed, level),
+    let resample = match kind {
+        "block" => block_bootstrap_mean,
+        "stationary" => stationary_bootstrap_mean,
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown bootstrap kind '{other}' (expected block/stationary)"
             )));
         }
     };
+    let (ci, _draws) = py.detach(|| resample(&series, block_len, n_reps, seed, level));
     Ok((ci.se, ci.lower, ci.upper))
 }
 
