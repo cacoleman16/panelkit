@@ -7,17 +7,17 @@ package re-exports a small, sklearn-style Python surface on top of it.
 from ._panelkit import version as _version
 from .design import GeoDesign
 from .estimators import (
+    CPASC,
+    MCNNM,
+    TWFE,
     AugmentedSC,
     CallawaySantAnna,
-    CPASC,
     DemeanedSC,
     GoodmanBacon,
-    MCNNM,
     RobustSC,
     SunAbraham,
     SyntheticControl,
     SyntheticDiD,
-    TWFE,
 )
 
 __all__ = [

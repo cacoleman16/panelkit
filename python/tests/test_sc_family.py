@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from panelkit import (
+    MCNNM,
     AugmentedSC,
     DemeanedSC,
-    MCNNM,
     RobustSC,
     SyntheticControl,
     SyntheticDiD,

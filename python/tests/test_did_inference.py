@@ -65,8 +65,8 @@ def test_anticipation_kwarg():
     res1 = CallawaySantAnna(anticipation=1).fit(y, ts)
     # Without anticipation the base period is contaminated -> e=-2 placebo
     # pulled to ~-2; with it, pre-coefficients are clean and the ATT is exact.
-    e0 = dict(zip(res0.event_time.tolist(), res0.event_att))
-    e1 = dict(zip(res1.event_time.tolist(), res1.event_att))
+    e0 = dict(zip(res0.event_time.tolist(), res0.event_att, strict=True))
+    e1 = dict(zip(res1.event_time.tolist(), res1.event_att, strict=True))
     assert e0[-2] == pytest.approx(-2.0, abs=0.1)
     # With anticipation=1 the base moves to g-2 (so e=-2 is the base and is
     # omitted); earlier placebos are clean and e=-1 measures the anticipation.

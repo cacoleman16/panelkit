@@ -109,7 +109,7 @@ def test_unidentified_staggered_designs_raise_instead_of_reporting_zero():
     """Every unit adopts at period 3 and nobody is left to compare against:
     the effect is not identified. TWFE already refused; C&S (not-yet-treated)
     and Goodman-Bacon used to report a confident att = 0 ± 0."""
-    from panelkit import CallawaySantAnna, GoodmanBacon, TWFE
+    from panelkit import TWFE, CallawaySantAnna, GoodmanBacon
 
     rng = np.random.default_rng(0)
     y = rng.normal(size=(8, 10)).cumsum(axis=1)

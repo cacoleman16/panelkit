@@ -120,6 +120,15 @@ def test_multi_cell_rejects_overlap_and_empty_donors():
         d.multi_cell(cells={"A": [f"M0{i}" for i in range(6)]}, test_len=6)
 
 
+def test_multi_cell_overlap_message_with_default_integer_names():
+    # Without `names`, markets are named by integer index; the clash message
+    # must still be a ValueError, not a TypeError from str.join.
+    Y, _ = geo_panel(n=6, t=40)
+    d = GeoDesign(Y)
+    with pytest.raises(ValueError, match="overlaps treated cells: 0"):
+        d.multi_cell(cells={"A": [0]}, test_len=6, shared_donors=[0, 1])
+
+
 def test_power_ensemble_present_and_weighted():
     Y, names = geo_panel()
     d = GeoDesign(Y, names=names)
@@ -423,7 +432,7 @@ def test_from_long_errors_on_nonnumeric_and_gaps():
     good_rows = [{"dma": nm, "week": t, "sales": float(Y[i, t])}
                  for i, nm in enumerate(names) for t in range(6)]
     gappy = pd.DataFrame(good_rows).iloc[:-1]         # drop a cell → unbalanced
-    with pytest.raises(ValueError, match="unbalanced|missing"):
+    with pytest.raises(ValueError, match=r"unbalanced|missing"):
         GeoDesign.from_long(gappy, location="dma", time="week", outcome="sales")
 
 

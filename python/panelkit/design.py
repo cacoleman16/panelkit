@@ -23,8 +23,9 @@ from __future__ import annotations
 import functools
 import math
 import os
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Sequence
+from typing import Any
 
 import numpy as np
 
@@ -213,7 +214,7 @@ class _PowerReport:
         if ens is not None and ens.ensemble_weights is not None:
             wstr = ", ".join(f"{nm} {100*w:.0f}%"
                              for nm, w in zip(self.ensemble_members,
-                                              ens.ensemble_weights))
+                                              ens.ensemble_weights, strict=True))
             lines.append(f"   ENSEMBLE weights: {wstr}")
         lines.append("")
         lines.append("Diagnostics:")
@@ -621,7 +622,7 @@ class GeoDesign:
         return _PowerReport(self, idx, names, test_len, results, diag, rec, alpha,
                             target_power, ensemble_members=members if ensemble else ())
 
-    def diagnose(self, treated, test_len: int, exclude=None) -> "_DiagnosticsReport":
+    def diagnose(self, treated, test_len: int, exclude=None) -> _DiagnosticsReport:
         """Real-world guardrails for a treated-market set: pre-period fit,
         seasonality, holdout, stability, and warnings — with a visual.
 
@@ -746,7 +747,7 @@ class GeoDesign:
         lookback: int | None = None,
         include=None,
         exclude=None,
-    ) -> "_ScenarioGrid":
+    ) -> _ScenarioGrid:
         """Sweep designs across **specifications** — test length × number of geos
         × significance level (alpha) — and recommend the best.
 
@@ -786,7 +787,7 @@ class GeoDesign:
 
     def multi_cell(
         self,
-        cells: "dict",
+        cells: dict,
         test_len: int,
         *,
         shared_donors=None,
@@ -799,7 +800,7 @@ class GeoDesign:
         ensemble_members: Sequence[str] | None = None,
         min_weight: float = 0.0,
         max_weight: float = 1.0,
-    ) -> "_MultiCellReport":
+    ) -> _MultiCellReport:
         """Power a **simultaneous multi-cell** geo test.
 
         A multi-cell test runs several *disjoint* treatment cells at the same time
@@ -836,7 +837,7 @@ class GeoDesign:
             if len(set(idx)) != len(idx):
                 raise ValueError(f"cell {label!r} lists a market more than once")
         # Cells must be disjoint.
-        seen = {}
+        seen: dict[int, str] = {}
         for label, idx in cell_idx.items():
             for i in idx:
                 if i in seen:
@@ -853,7 +854,7 @@ class GeoDesign:
             if clash:
                 raise ValueError(
                     "shared_donors overlaps treated cells: "
-                    + ", ".join(self.names[i] for i in clash)
+                    + ", ".join(str(self.names[i]) for i in clash)
                 )
         else:
             donors = [i for i in range(self.n) if i not in treated_all]
@@ -904,7 +905,7 @@ class GeoDesign:
         max_weight: float = 1.0,
         exclude=None,
         n_jobs: int | None = None,
-    ) -> "_EvalReport":
+    ) -> _EvalReport:
         """Estimate the realized effect of a geo test that has **already run**.
 
         This is the measurement counterpart to :meth:`power`: given the treated
@@ -1011,7 +1012,7 @@ class GeoDesign:
         order = methods
 
         # --- point estimates on the treated set ---
-        per = {}
+        per: dict[str, dict[str, Any]] = {}
         for m in methods:
             fit = _fit(m, idx)
             att_path = np.asarray(fit.att_path, dtype=float)
@@ -1062,7 +1063,7 @@ class GeoDesign:
             if nd > int(max_placebo):
                 rng = np.random.default_rng(int(seed))
                 rows = sorted(int(r) for r in rng.choice(nd, int(max_placebo), replace=False))
-            pb = {m: [] for m in methods}    # per method: list of (att_path, pre_rmspe)
+            pb: dict[str, list[Any]] = {m: [] for m in methods}    # per method: list of (att_path, pre_rmspe)
             # Need >= 2 donors so a placebo (1 treated + >= 1 control) is fittable;
             # otherwise leave pb empty → inference is reported undefined/low-power.
             if nd >= 2:
@@ -1076,7 +1077,7 @@ class GeoDesign:
                 # Every fit releases the GIL inside Rust, so threads run in
                 # parallel; map() keeps submission order, so the result does not
                 # depend on the thread count.
-                for (_, m), out in zip(jobs, _thread_map(_placebo, jobs, n_jobs)):
+                for (_, m), out in zip(jobs, _thread_map(_placebo, jobs, n_jobs), strict=True):
                     pb[m].append(out)
 
             def _kept_att(samples, treated_pre_m):
@@ -1085,7 +1086,9 @@ class GeoDesign:
                 if len(keep) < 5 and samples:
                     keep = [p.mean() for (p, _) in samples]
                 return np.array(keep)
-            null_att = {m: _kept_att(pb[m], per[m]["pre_rmspe"]) for m in order}
+            null_att: dict[str, Any] = {
+                m: _kept_att(pb[m], per[m]["pre_rmspe"]) for m in order
+            }
         else:  # bootstrap of pre-period residuals
             null_att = {}
             for m in order:
@@ -1105,7 +1108,7 @@ class GeoDesign:
         else:
             s = sum(raw)
             wv = [r / s for r in raw]
-        wmap = dict(zip(order, wv))
+        wmap = dict(zip(order, wv, strict=True))
 
         # --- per-method point CIs from each method's null att spread ---
         for m in order:
@@ -1307,7 +1310,7 @@ class _MultiCellReport:
             if len(mkts) > 26:
                 mkts = mkts[:25] + "…"
             mde = f"{100*rep.mde_pct:.2f}%" if rep.mde_pct is not None else "—"
-            lines.append(f"{str(label):<14}{mkts:<28}{mde:>8}"
+            lines.append(f"{label!s:<14}{mkts:<28}{mde:>8}"
                          f"{rep.confidence:>6.0f}{100*rep.diagnostics.holdout_pct:>8.1f}%")
         lines.append("")
         worst = [l for l, r in self.cells.items() if r.mde_pct is None]
@@ -1565,7 +1568,7 @@ _GEO_PALETTE = ["#2563eb", "#059669", "#d97706", "#dc2626", "#7c3aed", "#0891b2"
 
 
 @_scoped_rc(_DENSE_RC)
-def _plot_scenarios(grid: "_ScenarioGrid", path):
+def _plot_scenarios(grid: _ScenarioGrid, path):
     mpl, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
@@ -1667,7 +1670,7 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
                 xs.append(a)
                 ys.append(100 * r["mde_pct"])
         ax3.plot(xs, ys, "o-", color=_PK_BLUE, lw=2.6, markersize=7)
-        for xa, ya in zip(xs, ys):
+        for xa, ya in zip(xs, ys, strict=True):
             ax3.annotate(f"{ya:.1f}%", (xa, ya), textcoords="offset points",
                          xytext=(0, 8), ha="center", fontsize=9)
         ax3.set_xlabel("significance level α")
@@ -1702,7 +1705,7 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
 
 
 @_scoped_rc(_DENSE_RC)
-def _plot_guardrails(rep: "_DiagnosticsReport", path):
+def _plot_guardrails(rep: _DiagnosticsReport, path):
     _, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
@@ -1796,7 +1799,7 @@ def _plot_guardrails(rep: "_DiagnosticsReport", path):
     return fig
 
 
-def _plot_multicell(rep: "_MultiCellReport", path):
+def _plot_multicell(rep: _MultiCellReport, path):
     _, Figure = _require_mpl()
 
     labels = list(rep.cells)
@@ -1826,7 +1829,7 @@ def _plot_multicell(rep: "_MultiCellReport", path):
     finite = [100 * m for m in mdes if m is not None]
     cap = (max(finite) * 1.25) if finite else 10.0
     y = list(range(len(labels)))
-    for yi, lab in zip(y, labels):
+    for yi, lab in zip(y, labels, strict=True):
         m = rep.cells[lab].mde_pct
         if m is None:
             axR.barh(yi, cap, color="#e5e7eb", height=0.6, hatch="//",
@@ -1856,7 +1859,7 @@ def _plot_multicell(rep: "_MultiCellReport", path):
     return fig
 
 
-def _plot_eval(rep: "_EvalReport", path):
+def _plot_eval(rep: _EvalReport, path):
     _, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
@@ -1910,7 +1913,7 @@ def _plot_eval(rep: "_EvalReport", path):
     axc = fig.add_subplot(gs[1, 1])
     rows = list(rep.per.items()) + [("ENSEMBLE", rep.ensemble)]
     yy = list(range(len(rows)))
-    for yi, (m, r) in zip(yy, rows):
+    for yi, (m, r) in zip(yy, rows, strict=True):
         lift = 100 * r["lift"]
         lo, hi = 100 * r["lift_lo"], 100 * r["lift_hi"]
         col = _METHOD_COLORS.get(m, _PK_GREY)
@@ -1938,7 +1941,7 @@ def _plot_eval(rep: "_EvalReport", path):
 
 
 @_scoped_rc(_DENSE_RC)
-def _plot_eval_timeline(rep: "_EvalReport", path):
+def _plot_eval_timeline(rep: _EvalReport, path):
     """Pointwise + cumulative effect over the full timeline, with CI bands.
 
     Bands come from the in-space placebo distribution (every donor refit as if

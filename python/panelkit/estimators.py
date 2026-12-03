@@ -9,7 +9,7 @@ and ``.inference_distribution``.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -674,7 +674,9 @@ class _CPASCResult:
             f"# treated units : {len(self.unit_ids)}",
             "per-unit (id: att, weight, mspe):",
         ]
-        for i, a, w, m in zip(self.unit_ids, self.unit_att, self.unit_weight, self.unit_mspe):
+        for i, a, w, m in zip(
+            self.unit_ids, self.unit_att, self.unit_weight, self.unit_mspe, strict=True
+        ):
             lines.append(f"  {int(i):>3d}: att={a:8.4f}  w={w:6.4f}  mspe={m:.4g}")
         return "\n".join(lines)
 
@@ -808,12 +810,12 @@ class _DiDResult:
             )
         if len(self.group_cohort):
             lines.append("per-cohort:")
-            for g, a, s in zip(self.group_cohort, self.group_att, self.group_se):
+            for g, a, s in zip(self.group_cohort, self.group_att, self.group_se, strict=True):
                 lines.append(f"  g={g:>3d}: {a:>9.4f}  (se {s:.4f})")
         if len(self.event_time):
             bands = self.event_bands
             lines.append("event study:" + ("  [with simultaneous bands]" if bands else ""))
-            for i, (e, a, s) in enumerate(zip(self.event_time, self.event_att, self.event_se)):
+            for i, (e, a, s) in enumerate(zip(self.event_time, self.event_att, self.event_se, strict=True)):
                 extra = f"  band [{bands[0][i]:.4f}, {bands[1][i]:.4f}]" if bands else ""
                 lines.append(f"  e={e:>3d}: {a:>9.4f}  (se {s:.4f}){extra}")
         return "\n".join(lines)
