@@ -22,5 +22,5 @@ pub mod types;
 
 pub use diagnostics::diagnostics;
 pub use power::{power_curve, power_curve_ensemble};
-pub use selection::{evaluate, select_markets, MarketCandidate, SelectConfig};
-pub use types::{Diagnostics, FitOptions, Method, PowerPoint, PowerResult, BASE_METHODS};
+pub use selection::{MarketCandidate, SelectConfig, evaluate, select_markets};
+pub use types::{BASE_METHODS, Diagnostics, FitOptions, Method, PowerPoint, PowerResult};

@@ -5,10 +5,10 @@
 //! never-treated unit.
 
 use numpy::PyReadonlyArray2;
-use panelkit_estimators::did::{
-    bacon_decompose, fit_callaway_with_anticipation, fit_sunab, fit_twfe, BaconKind, ControlGroup,
-};
 use panelkit_estimators::Panel;
+use panelkit_estimators::did::{
+    BaconKind, ControlGroup, bacon_decompose, fit_callaway_with_anticipation, fit_sunab, fit_twfe,
+};
 use panelkit_inference::multiplier_event_bands;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -70,7 +70,11 @@ fn require_estimable_cohort(panel: &Panel, estimator: &str) -> PyResult<()> {
 
 /// Two-way fixed-effects DiD with cluster-robust SE.
 #[pyfunction]
-pub fn fit_twfe_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyDidResult> {
+pub fn fit_twfe_py(
+    py: Python<'_>,
+    y: PyReadonlyArray2<f64>,
+    cohorts: Vec<i64>,
+) -> PyResult<PyDidResult> {
     let panel = build_panel(y, cohorts)?;
     require_estimable_cohort(&panel, "TWFE")?;
     // The treatment dummy must survive the two-way within transform: if every
@@ -80,10 +84,11 @@ pub fn fit_twfe_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyDi
     if panel.never_treated_units().is_empty() && treated_cohorts.len() == 1 {
         return Err(PyValueError::new_err(
             "TWFE: every unit adopts at the same period and there are no control units, so \
-             the unit and time fixed effects absorb the treatment indicator entirely.",
+             the unit and time fixed effects absorb the treatment indicator entirely: the \
+             effect is not identified.",
         ));
     }
-    let fit = fit_twfe(&panel);
+    let fit = py.detach(move || fit_twfe(&panel));
     Ok(PyDidResult {
         att: fit.att,
         se: fit.se,
@@ -126,7 +131,7 @@ pub fn fit_callaway_py(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown control group '{other}' (expected never/notyet)"
-            )))
+            )));
         }
     };
     let mut panel = build_panel(y, cohorts)?;
@@ -163,8 +168,17 @@ pub fn fit_callaway_py(
         }
         panel = panel.with_covariates(mat_from_numpy(&cov));
     }
-    let result = py.allow_threads(move || {
+    let result = py.detach(move || {
         let cs = fit_callaway_with_anticipation(&panel, cg, anticipation);
+        if cs.overall_att.is_nan() {
+            return Err(PyValueError::new_err(
+                "Callaway-Sant'Anna: no post-treatment (g, t) cell has a valid comparison \
+                 group, so no treatment effect is identified. With control='notyet' this \
+                 happens when every unit adopts at the same period (nobody is left \
+                 untreated to compare against); add never-treated units or units that \
+                 adopt later.",
+            ));
+        }
         let (event_lo, event_hi, band_crit) = if bands && !cs.event_study.is_empty() {
             let ifs: Vec<Vec<f64>> = cs.event_study.iter().map(|e| e.influence.clone()).collect();
             let atts: Vec<f64> = cs.event_study.iter().map(|e| e.att).collect();
@@ -178,7 +192,7 @@ pub fn fit_callaway_py(
         } else {
             (Vec::new(), Vec::new(), None)
         };
-        PyDidResult {
+        Ok(PyDidResult {
             att: cs.overall_att,
             se: cs.overall_se,
             event_time: cs.event_study.iter().map(|e| e.key).collect(),
@@ -192,14 +206,18 @@ pub fn fit_callaway_py(
             group_se: cs.group_study.iter().map(|e| e.se).collect(),
             overall_group_att: Some(cs.overall_group_att),
             overall_group_se: Some(cs.overall_group_se),
-        }
-    });
+        })
+    })?;
     Ok(result)
 }
 
 /// Sun & Abraham interaction-weighted event study.
 #[pyfunction]
-pub fn fit_sunab_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyDidResult> {
+pub fn fit_sunab_py(
+    py: Python<'_>,
+    y: PyReadonlyArray2<f64>,
+    cohorts: Vec<i64>,
+) -> PyResult<PyDidResult> {
     let panel = build_panel(y, cohorts)?;
     require_estimable_cohort(&panel, "Sun-Abraham")?;
     require_never_treated(
@@ -207,7 +225,7 @@ pub fn fit_sunab_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyD
         "Sun-Abraham",
         "The interaction-weighted estimator uses never-treated units as the reference group.",
     )?;
-    let sa = fit_sunab(&panel);
+    let sa = py.detach(move || fit_sunab(&panel));
     Ok(PyDidResult {
         att: sa.overall_att,
         se: sa.overall_se,
@@ -227,7 +245,11 @@ pub fn fit_sunab_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyD
 
 /// Goodman-Bacon decomposition of the TWFE estimate into 2×2 comparisons.
 #[pyfunction]
-pub fn bacon_decompose_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResult<PyBaconResult> {
+pub fn bacon_decompose_py(
+    py: Python<'_>,
+    y: PyReadonlyArray2<f64>,
+    cohorts: Vec<i64>,
+) -> PyResult<PyBaconResult> {
     let panel = build_panel(y, cohorts)?;
     require_estimable_cohort(&panel, "Goodman-Bacon")?;
     if panel.treat_start().contains(&Some(0)) {
@@ -238,7 +260,14 @@ pub fn bacon_decompose_py(y: PyReadonlyArray2<f64>, cohorts: Vec<i64>) -> PyResu
              earlier) and re-run.",
         ));
     }
-    let b = bacon_decompose(&panel);
+    let b = py.detach(move || bacon_decompose(&panel));
+    if b.components.is_empty() {
+        return Err(PyValueError::new_err(
+            "Goodman-Bacon: there is no 2x2 comparison to decompose. A single adoption \
+             cohort with no never-treated units leaves the TWFE coefficient unidentified \
+             (the unit and time fixed effects absorb the treatment indicator).",
+        ));
+    }
     let components = b
         .components
         .iter()

@@ -1,15 +1,15 @@
 //! SC-family correctness on planted-effect panels: ASC, SDID, MC-NNM, the
 //! Ferman-Pinto demeaned estimator, robust SC, and the donor weight bounds.
 
-use panelkit_estimators::mcnnm::{fit_mcnnm, McnnmConfig};
-use panelkit_estimators::sc::{
-    fit_asc, fit_fp, fit_rsc, fit_sc, fit_sdid, AscConfig, FpConfig, RscConfig, ScConfig,
-    SdidConfig,
-};
 use panelkit_estimators::Panel;
+use panelkit_estimators::mcnnm::{McnnmConfig, fit_mcnnm};
+use panelkit_estimators::sc::{
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc, fit_fp, fit_rsc, fit_sc,
+    fit_sdid,
+};
+use panelkit_linalg::Mat;
 use panelkit_linalg::opt::simplex::WeightBounds;
 use panelkit_linalg::rng::Xoshiro256pp;
-use panelkit_linalg::Mat;
 
 /// A low-rank panel: outcomes = factor model (rank 2) + unit/time levels, with a
 /// constant additive effect `tau` on the treated unit's post-period.

@@ -28,6 +28,12 @@ pip install maturin numpy
 maturin develop --release --manifest-path crates/pypanelkit/Cargo.toml
 ```
 
+Requires CPython ≥ 3.11 (one abi3 wheel per platform). The free-threaded
+build (3.14t) is supported and gets its own wheel; the extension declares itself
+GIL-free, and every estimator releases the interpreter while it computes, so
+calls from several threads run in parallel. Building from source needs
+Rust ≥ 1.85.
+
 ## Data model — what your data should look like
 
 Every estimator takes a single **`N × T` NumPy array `Y`**: one row per unit
@@ -454,8 +460,11 @@ Only `pypanelkit` touches Python; `linalg` depends on nothing but `std`.
 cargo test --workspace                       # Rust tests (incl. SVD cross-oracle)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+pip install --group dev                      # PEP 735 dev group (pip >= 25.1)
 maturin develop --release --manifest-path crates/pypanelkit/Cargo.toml
-pytest python/tests
+pytest                                       # config lives in pyproject.toml
+ruff check . && mypy                         # lint + type-check the Python layer
+python -m mypy.stubtest panelkit._panelkit   # the .pyi matches the compiled module
 cargo bench -p panelkit-estimators           # criterion micro-benchmarks
 ```
 

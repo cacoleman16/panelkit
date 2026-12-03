@@ -6,5 +6,5 @@
 pub mod lstsq;
 pub mod spd;
 
-pub use lstsq::{ols, ols_normal, ridge, RidgeFit};
+pub use lstsq::{RidgeFit, ols, ols_normal, ridge};
 pub use spd::solve_spd;

@@ -1,5 +1,7 @@
 [workspace]
-resolver = "2"
+# Resolver 3 is MSRV-aware: dependency updates prefer versions that still
+# build on `rust-version`, so the declared MSRV stays true.
+resolver = "3"
 members = [
     "crates/linalg",
     "crates/estimators",
@@ -10,8 +12,9 @@ members = [
 
 [workspace.package]
 version = "0.3.0"
-edition = "2021"
-rust-version = "1.74"
+edition = "2024"
+# Real floor of the shipped build: pyo3/numpy 0.30 need 1.85 (CI checks it).
+rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 authors = ["panelkit contributors"]
 repository = "https://github.com/cacoleman16/panelkit"
@@ -28,12 +31,17 @@ panelkit-geo = { path = "crates/geo" }
 rayon = "1.10"
 
 # Python binding deps — confined to the pypanelkit crate only.
-# pyo3 >= 0.24.1 fixes RUSTSEC-2025-0020; numpy 0.25 pairs with pyo3 0.25.
-pyo3 = { version = "0.25", default-features = false }
-numpy = "0.25"
+# numpy 0.30 pairs with pyo3 0.30 (both MSRV 1.85).
+pyo3 = { version = "0.30", default-features = false }
+numpy = "0.30"
 
 # Dev-only.
 criterion = { version = "0.5", default-features = false }
+
+# The numerical core is 100% safe Rust; keep it that way. (pypanelkit opts out:
+# PyO3's macros expand to `unsafe` FFI glue.)
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 # NOTE: no `panic = "abort"` here. The release profile also builds the Python
 # extension module, and pyo3 can only translate a Rust panic into a catchable

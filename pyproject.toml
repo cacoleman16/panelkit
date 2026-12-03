@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.5,<2.0"]
+requires = ["maturin>=1.9.4,<2"]
 build-backend = "maturin"
 
 [project]
@@ -7,43 +7,105 @@ name = "panelkit"
 version = "0.3.0"
 description = "Fast, from-scratch causal-inference estimators for panel/geo experiments (SC, ASC, SDID, DiD, MC-NNM)."
 readme = "README.md"
-requires-python = ">=3.9"
-license = { text = "MIT OR Apache-2.0" }
+# 3.9 and 3.10 are past upstream end-of-life. Older Pythons keep resolving to
+# panelkit 0.3.0 from PyPI.
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [{ name = "panelkit contributors" }]
 keywords = ["causal-inference", "synthetic-control", "difference-in-differences", "econometrics", "panel-data"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "License :: OSI Approved :: MIT License",
-    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering",
     "Intended Audience :: Science/Research",
+    "Typing :: Typed",
 ]
-dependencies = ["numpy>=1.21"]
+dependencies = ["numpy>=1.23.2"]
 
 [project.urls]
 Homepage = "https://github.com/cacoleman16/panelkit"
 Repository = "https://github.com/cacoleman16/panelkit"
 Documentation = "https://github.com/cacoleman16/panelkit/blob/main/GUIDE.md"
 Issues = "https://github.com/cacoleman16/panelkit/issues"
+Changelog = "https://github.com/cacoleman16/panelkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Core install is numpy-only. These are optional:
 plot = ["matplotlib>=3.5"]          # for the geo-design figures (.plot())
 pandas = ["pandas>=1.3"]            # for GeoDesign.from_long(DataFrame)
-test = ["pytest>=7", "matplotlib>=3.5", "pandas>=1.3"]
 bench = ["numpy", "scipy>=1.7", "matplotlib>=3.5"]
+
+# Development-only dependencies (PEP 735): `pip install . --group test`
+# (pip >= 25.1) or `uv sync --group dev`. They are never published as extras.
+[dependency-groups]
+test = ["pytest>=9", "matplotlib>=3.5", "pandas>=1.3"]
+lint = ["ruff>=0.14", "mypy>=1.18"]
+dev = [{ include-group = "test" }, { include-group = "lint" }, "maturin>=1.9.4,<2"]
 
 [tool.maturin]
 python-source = "python"
 module-name = "panelkit._panelkit"
 manifest-path = "crates/pypanelkit/Cargo.toml"
 features = ["extension-module"]
-include = ["LICENSE-MIT", "LICENSE-APACHE", "GUIDE.md", "BENCHMARKS.md"]
+include = ["GUIDE.md", "BENCHMARKS.md"]
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["python/tests"]
+addopts = ["-ra"]
+strict = true
+filterwarnings = [
+    "error",
+    # Deprecations raised inside third-party plotting/data stacks (e.g. an older
+    # matplotlib calling a renamed pyparsing API) are not ours to fix.
+    "default::DeprecationWarning:matplotlib.*",
+    "default::DeprecationWarning:pandas.*",
+]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["target"]
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9",  # pycodestyle errors that the formatter cannot fix
+    "F",               # pyflakes
+    "I",               # import order
+    "UP",              # pyupgrade (to the requires-python floor)
+    "B",               # bugbear
+    "NPY",             # NumPy-specific deprecations
+    "RUF",             # ruff-specific checks
+]
+ignore = [
+    "E741",                        # `l` for a lift / lag is conventional in this math-heavy code
+    "RUF001", "RUF002", "RUF003",  # unicode math symbols in strings and docs are intentional
+    "RUF005",                      # list concatenation is clearer than unpacking here
+    "RUF022",                      # __all__ is grouped by estimator family, not alphabetised
+    "RUF046",                      # keep int(round(x)): NumPy scalars may not return int
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["panelkit"]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone benchmark scripts: loop-local closures are called immediately.
+"benchmarks/*" = ["B023", "B905", "E402", "E731"]
+
+[tool.mypy]
+files = ["python/panelkit"]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*", "matplotlib", "matplotlib.*"]
+ignore_missing_imports = true

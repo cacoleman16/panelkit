@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 
 /// Result of a synthetic-control-family fit, exposed to Python.
-#[pyclass(name = "SCResult")]
+#[pyclass(name = "SCResult", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyScResult {
     /// Average post-period ATT.
@@ -72,7 +72,7 @@ impl PyScResult {
 }
 
 /// Result of a difference-in-differences fit, exposed to Python.
-#[pyclass(name = "DiDResult")]
+#[pyclass(name = "DiDResult", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyDidResult {
     /// Overall ATT.
@@ -128,7 +128,7 @@ impl PyDidResult {
 }
 
 /// Result of a CP-ASC-family fit, exposed to Python.
-#[pyclass(name = "CPASCResult")]
+#[pyclass(name = "CPASCResult", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyCpascResult {
     /// Pooled ATT.
@@ -174,7 +174,7 @@ impl PyCpascResult {
 }
 
 /// Power-analysis result for one estimator (flattened for easy plotting).
-#[pyclass(name = "PowerResult")]
+#[pyclass(name = "PowerResult", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyPowerResult {
     #[pyo3(get)]
@@ -221,7 +221,7 @@ impl PyPowerResult {
 }
 
 /// Design diagnostics, exposed to Python.
-#[pyclass(name = "GeoDiagnostics")]
+#[pyclass(name = "GeoDiagnostics", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyGeoDiagnostics {
     #[pyo3(get)]
@@ -253,7 +253,7 @@ impl PyGeoDiagnostics {
 }
 
 /// One ranked candidate treatment-market set.
-#[pyclass(name = "MarketCandidate")]
+#[pyclass(name = "MarketCandidate", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyMarketCandidate {
     #[pyo3(get)]
@@ -285,7 +285,7 @@ impl PyMarketCandidate {
 }
 
 /// One 2×2 comparison in a Goodman-Bacon decomposition.
-#[pyclass(name = "BaconComponent")]
+#[pyclass(name = "BaconComponent", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyBaconComponent {
     /// "treated_vs_untreated", "earlier_vs_later", or "later_vs_earlier_forbidden".
@@ -312,7 +312,7 @@ impl PyBaconComponent {
 }
 
 /// Result of a Goodman-Bacon decomposition.
-#[pyclass(name = "BaconResult")]
+#[pyclass(name = "BaconResult", module = "panelkit._panelkit", frozen)]
 #[derive(Clone)]
 pub struct PyBaconResult {
     /// Weighted-average estimate `Σ wᵢ βᵢ` — equals the TWFE coefficient.

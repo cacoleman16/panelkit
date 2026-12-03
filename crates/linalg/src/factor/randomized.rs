@@ -7,9 +7,15 @@
 //! panelkit's own Householder QR and one-sided Jacobi SVD (on a small `l×n`
 //! matrix), so it is correct by construction rather than linking LAPACK.
 //!
-//! Sketch: draw a random `n×l` test matrix `Ω` (`l = k + oversample`), form the
-//! sample `Y = (A Aᵀ)^q A Ω`, orthonormalize `Q = qr(Y)`, project
-//! `B = Qᵀ A` (small), SVD `B = Ũ Σ Vᵀ`, and lift `U = Q Ũ`.
+//! Sketch: draw a random `n×l` test matrix `Ω` (`l = k + oversample`), take an
+//! orthonormal basis `Q` of the range of `(A Aᵀ)^q A Ω`, project `B = Qᵀ A`
+//! (small), SVD `B = Ũ Σ Vᵀ`, and lift `U = Q Ũ`.
+//!
+//! The power iterations re-orthonormalize after every multiply (HMT 2011,
+//! Algorithm 4.4, "subspace iteration"). Forming `(A Aᵀ)^q A Ω` directly
+//! (Algorithm 4.3) loses every direction with `σ_i/σ_1 ≲ ε^{1/(2q+1)}` to
+//! rounding, so extra iterations would *degrade* the result on a fast-decaying
+//! spectrum instead of sharpening it.
 
 use crate::factor::qr::Qr;
 use crate::factor::svd::Svd;
@@ -47,16 +53,16 @@ pub fn randomized_svd(
         *v = rng.next_normal();
     }
 
-    // Sample Y = A Ω  (m×l), with optional power iterations Y ← A (Aᵀ Y).
-    let mut y = matmul(a, &omega);
-    for _ in 0..n_iter {
-        let at_y = matmul(&a.transpose(), &y); // n×l
-        y = matmul(a, &at_y); // m×l
+    // Orthonormal basis Q (m×l) for the range of A Ω, refined by stable
+    // subspace iteration: Q ← orth(A · orth(Aᵀ Q)).
+    let mut q = orth(&matmul(a, &omega));
+    if n_iter > 0 {
+        let at = a.transpose();
+        for _ in 0..n_iter {
+            let z = orth(&matmul(&at, &q)); // n×l
+            q = orth(&matmul(a, &z)); // m×l
+        }
     }
-
-    // Orthonormal basis Q (m×l) for the range of Y.
-    let qr = Qr::new(&y).expect("randomized_svd: QR of sample matrix");
-    let q = qr.q_thin();
 
     // Small projected matrix B = Qᵀ A  (l×n), then its exact SVD.
     let b = {
@@ -79,6 +85,13 @@ pub fn randomized_svd(
     let v = v_full.cols_range(0, k);
     let s = s_full[..k].to_vec();
     RandomizedSvd { u, s, v }
+}
+
+/// Orthonormal basis (thin `Q`) for the columns of a tall-or-square `y`.
+fn orth(y: &Mat) -> Mat {
+    Qr::new(y)
+        .expect("randomized_svd: sample matrix has rows >= cols")
+        .q_thin()
 }
 
 impl RandomizedSvd {

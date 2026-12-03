@@ -18,7 +18,7 @@ import time
 import numpy as np
 from scipy.optimize import minimize
 
-from panelkit import AugmentedSC, MCNNM, SyntheticControl, SyntheticDiD
+from panelkit import MCNNM, AugmentedSC, SyntheticControl, SyntheticDiD
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "assets")
