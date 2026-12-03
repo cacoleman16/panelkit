@@ -2,12 +2,12 @@
 //! and market selection.
 
 use panelkit_geo::power::{power_curve, power_curve_ensemble};
-use panelkit_geo::selection::{select_markets, SelectConfig};
-use panelkit_geo::types::{FitOptions, Method, BASE_METHODS};
-use panelkit_geo::{diagnostics, Diagnostics};
+use panelkit_geo::selection::{SelectConfig, select_markets};
+use panelkit_geo::types::{BASE_METHODS, FitOptions, Method};
+use panelkit_geo::{Diagnostics, diagnostics};
+use panelkit_linalg::Mat;
 use panelkit_linalg::opt::simplex::WeightBounds;
 use panelkit_linalg::rng::Xoshiro256pp;
-use panelkit_linalg::Mat;
 
 /// A clean factor-model geo panel: N markets, T periods, no real treatment.
 /// Market 0 is a tight convex mix of two donors (so SC fits it well).

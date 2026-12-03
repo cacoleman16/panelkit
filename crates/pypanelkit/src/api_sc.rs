@@ -1,17 +1,17 @@
 //! Python entry points for the synthetic-control family.
 
 use numpy::{PyArray1, PyReadonlyArray2, PyReadonlyArray3};
-use panelkit_estimators::mcnnm::{fit_mcnnm_at, McnnmConfig};
-use panelkit_estimators::sc::cpasc::{fit_at as fit_cpasc_at, CpascConfig, PoolMode};
+use panelkit_estimators::mcnnm::{McnnmConfig, fit_mcnnm_at};
+use panelkit_estimators::sc::cpasc::{CpascConfig, PoolMode, fit_at as fit_cpasc_at};
 use panelkit_estimators::sc::{
-    fit_asc_at, fit_at, fit_fp_at, fit_rsc_at, fit_sdid_at, sdid_jackknife_loo_atts, AscConfig,
-    FpConfig, RscConfig, ScConfig, SdidConfig,
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at, fit_fp_at,
+    fit_rsc_at, fit_sdid_at, sdid_jackknife_loo_atts,
 };
 use panelkit_estimators::{Panel, ScFit};
 use panelkit_inference::{
-    asc_att_many, block_bootstrap_mean, fp_att_many, jackknife_se, normal_quantile, percentile_ci,
-    rsc_att_many, sc_att_many, sc_placebo_method, sdid_att_many, stationary_bootstrap_mean,
-    PlaceboResult, ScMethod,
+    PlaceboResult, ScMethod, asc_att_many, block_bootstrap_mean, fp_att_many, jackknife_se,
+    normal_quantile, percentile_ci, rsc_att_many, sc_att_many, sc_placebo_method, sdid_att_many,
+    stationary_bootstrap_mean,
 };
 use panelkit_linalg::Mat;
 use pyo3::exceptions::PyValueError;
@@ -95,7 +95,7 @@ pub fn fit_sc(
     // Everything below is pure Rust on the copied panel — release the GIL so
     // a J-donor placebo run can use every core (and other Python threads keep
     // running during a long fit).
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = ScConfig {
             ridge,
@@ -142,7 +142,7 @@ pub fn fit_asc(
     validate::check_unit_interval("level", level)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = AscConfig {
             sc_ridge,
@@ -188,7 +188,7 @@ pub fn fit_sdid(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown SDID inference '{other}' (expected none/placebo/jackknife)"
-            )))
+            )));
         }
     }
     if inference == "jackknife" && treated.len() < 2 {
@@ -200,7 +200,7 @@ pub fn fit_sdid(
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let inference = inference.to_string();
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = SdidConfig { zeta_scale, bounds };
         let fit = fit_sdid_at(&panel, treat_time, cfg);
@@ -253,7 +253,7 @@ pub fn fit_fp(
     validate::check_unit_interval("level", level)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = FpConfig { ridge, bounds };
         let fit = fit_fp_at(&panel, treat_time, cfg);
@@ -298,7 +298,7 @@ pub fn fit_rsc(
         validate::check_min_count("rank", r, 1)?;
     }
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = RscConfig {
             rank,
@@ -349,7 +349,7 @@ pub fn fit_mcnnm(
     let mat = mat_from_numpy(&y);
     // MC-NNM is the heavy estimator (an SVD per SoftImpute iteration) —
     // release the GIL for the whole fit.
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = McnnmConfig {
             lambda: lambda_,
@@ -387,7 +387,7 @@ pub fn bootstrap_mean(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown bootstrap kind '{other}' (expected block/stationary)"
-            )))
+            )));
         }
     };
     Ok((ci.se, ci.lower, ci.upper))
@@ -415,7 +415,7 @@ pub fn fit_cpasc(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown CP-ASC mode '{other}' (expected mspe/stratified/cumulative)"
-            )))
+            )));
         }
     };
     let (n, t) = validate::check_panel(&y)?;
@@ -507,7 +507,7 @@ pub fn fit_many<'py>(
     // The fitting is pure Rust — release the GIL so rayon can use every core.
     let method = method.to_string();
     let atts = py
-        .allow_threads(move || match method.as_str() {
+        .detach(move || match method.as_str() {
             "sc" => Ok(sc_att_many(
                 panels,
                 treat_time,

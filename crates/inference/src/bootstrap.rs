@@ -10,7 +10,7 @@
 //! Determinism: replicate `b` uses substream `(seed, b)`, so results are
 //! independent of thread count.
 
-use crate::ci::{percentile_ci, ConfidenceInterval};
+use crate::ci::{ConfidenceInterval, percentile_ci};
 use crate::parallel::par_map;
 
 /// Mammen two-point weights (mean 0, variance 1, skewness 1) — the standard
@@ -20,11 +20,7 @@ fn mammen(rng: &mut panelkit_linalg::rng::Xoshiro256pp) -> f64 {
     const P: f64 = 0.723606797749979; // (√5 + 1) / (2√5)
     const A: f64 = -0.618033988749895; // -(√5 − 1)/2
     const B: f64 = 1.618033988749895; //  (√5 + 1)/2
-    if rng.next_f64() < P {
-        A
-    } else {
-        B
-    }
+    if rng.next_f64() < P { A } else { B }
 }
 
 /// Multiplier-bootstrap a statistic from its influence functions.

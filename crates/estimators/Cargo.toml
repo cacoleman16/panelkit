@@ -17,3 +17,6 @@ criterion = { workspace = true }
 [[bench]]
 name = "estimators"
 harness = false
+
+[lints]
+workspace = true

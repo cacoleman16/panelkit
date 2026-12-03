@@ -20,10 +20,10 @@
 use crate::did::callaway::AggEffect;
 use crate::fe::within::two_way_within;
 use crate::panel::Panel;
+use panelkit_linalg::Mat;
 use panelkit_linalg::factor::cholesky::Cholesky;
 use panelkit_linalg::factor::qr::Qr;
 use panelkit_linalg::ops::matmul::{matvec, syrk_ata};
-use panelkit_linalg::Mat;
 
 /// Sun–Abraham result.
 #[derive(Clone, Debug)]

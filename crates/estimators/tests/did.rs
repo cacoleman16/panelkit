@@ -4,13 +4,13 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use panelkit_estimators::did::{
-    bacon_decompose, fit_callaway, fit_callaway_with, fit_callaway_with_anticipation, fit_sunab,
-    fit_twfe, BaconKind, ControlGroup,
-};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::did::{
+    BaconKind, ControlGroup, bacon_decompose, fit_callaway, fit_callaway_with,
+    fit_callaway_with_anticipation, fit_sunab, fit_twfe,
+};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// Staggered-adoption panel. Three groups: never-treated, early cohort (treated
 /// at `g1`) and late cohort (treated at `g2`). Each treated unit gets a constant
@@ -285,10 +285,12 @@ fn bacon_flags_forbidden_comparison_weight() {
         "expected positive forbidden-comparison weight"
     );
     // There is at least one forbidden component.
-    assert!(bacon
-        .components
-        .iter()
-        .any(|c| c.kind == BaconKind::LaterVsEarlierForbidden));
+    assert!(
+        bacon
+            .components
+            .iter()
+            .any(|c| c.kind == BaconKind::LaterVsEarlierForbidden)
+    );
 }
 
 // ---------------------------------------------------------------------------

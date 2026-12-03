@@ -15,8 +15,8 @@
 //! treated and doubly-robust variants are clean extensions of the same scaffold.
 
 use crate::panel::Panel;
-use panelkit_linalg::solve::ols;
 use panelkit_linalg::Mat;
+use panelkit_linalg::solve::ols;
 
 /// Fit a regression-adjustment model: OLS of the long-difference `dy` on
 /// `[1, X]` among the comparison units. Returns `Some(beta)` (length `K+1`) when

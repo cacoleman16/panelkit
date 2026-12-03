@@ -11,5 +11,5 @@ pub mod svd_gram;
 pub use cholesky::Cholesky;
 pub use eig_sym::SymEig;
 pub use qr::Qr;
-pub use randomized::{randomized_svd, RandomizedSvd};
+pub use randomized::{RandomizedSvd, randomized_svd};
 pub use svd::Svd;

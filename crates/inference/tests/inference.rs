@@ -122,11 +122,11 @@ fn placebo_atts_are_outcome_scale_nulls() {
     // statistics → p-value) and the placebo ATTs (outcome units → SE/CI).
     // Scaling the panel by c must scale the ATTs by c and leave the ratios
     // and p-value unchanged.
-    use panelkit_estimators::sc::synthetic::ScConfig;
     use panelkit_estimators::Panel;
+    use panelkit_estimators::sc::synthetic::ScConfig;
     use panelkit_inference::sc_placebo;
-    use panelkit_linalg::rng::Xoshiro256pp;
     use panelkit_linalg::Mat;
+    use panelkit_linalg::rng::Xoshiro256pp;
 
     let (n, t, t0) = (10, 24, 18);
     let mut rng = Xoshiro256pp::seed_from_u64(99);

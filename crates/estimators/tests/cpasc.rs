@@ -2,10 +2,10 @@
 //! all three pooling modes, and conformal-inference behaviour (small p-value
 //! under a real effect, large under the null).
 
-use panelkit_estimators::sc::cpasc::{fit_at, CpascConfig, PoolMode};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::sc::cpasc::{CpascConfig, PoolMode, fit_at};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// Build a multi-treated panel: `n_treated` treated units (each an exact convex
 /// combo of two donors in the pre-period) plus donors. A constant effect `tau`

@@ -14,8 +14,8 @@
 
 use crate::types::{FitOptions, Method, PowerPoint, PowerResult};
 use panelkit_estimators::sc::{
-    fit_asc_at, fit_at as fit_sc_at, fit_fp_at, fit_rsc_at, fit_sdid_at, AscConfig, FpConfig,
-    RscConfig, ScConfig, SdidConfig,
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at as fit_sc_at,
+    fit_fp_at, fit_rsc_at, fit_sdid_at,
 };
 use panelkit_estimators::{Panel, ScFit};
 use panelkit_inference::par_map_items;

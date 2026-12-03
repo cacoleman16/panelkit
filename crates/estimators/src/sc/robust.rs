@@ -25,10 +25,10 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
+use panelkit_linalg::Mat;
 use panelkit_linalg::factor::svd::Svd;
 use panelkit_linalg::ops::norms::nrm2;
 use panelkit_linalg::solve::lstsq::ols;
-use panelkit_linalg::Mat;
 
 /// Configuration for robust (spectrally de-noised) synthetic control.
 #[derive(Clone, Copy, Debug)]

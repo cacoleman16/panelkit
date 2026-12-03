@@ -5,10 +5,10 @@
 //! never-treated unit.
 
 use numpy::PyReadonlyArray2;
-use panelkit_estimators::did::{
-    bacon_decompose, fit_callaway_with_anticipation, fit_sunab, fit_twfe, BaconKind, ControlGroup,
-};
 use panelkit_estimators::Panel;
+use panelkit_estimators::did::{
+    BaconKind, ControlGroup, bacon_decompose, fit_callaway_with_anticipation, fit_sunab, fit_twfe,
+};
 use panelkit_inference::multiplier_event_bands;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -126,7 +126,7 @@ pub fn fit_callaway_py(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown control group '{other}' (expected never/notyet)"
-            )))
+            )));
         }
     };
     let mut panel = build_panel(y, cohorts)?;
@@ -163,7 +163,7 @@ pub fn fit_callaway_py(
         }
         panel = panel.with_covariates(mat_from_numpy(&cov));
     }
-    let result = py.allow_threads(move || {
+    let result = py.detach(move || {
         let cs = fit_callaway_with_anticipation(&panel, cg, anticipation);
         let (event_lo, event_hi, band_crit) = if bands && !cs.event_study.is_empty() {
             let ifs: Vec<Vec<f64>> = cs.event_study.iter().map(|e| e.influence.clone()).collect();

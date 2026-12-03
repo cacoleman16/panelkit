@@ -30,9 +30,9 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
+use panelkit_linalg::Mat;
 use panelkit_linalg::opt::softthresh::svt;
 use panelkit_linalg::rng::Xoshiro256pp;
-use panelkit_linalg::Mat;
 
 /// Configuration for MC-NNM.
 #[derive(Clone, Copy, Debug)]

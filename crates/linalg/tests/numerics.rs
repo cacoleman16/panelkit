@@ -14,8 +14,8 @@ use panelkit_linalg::matrix::Mat;
 use panelkit_linalg::ops::matmul::{matmul, matvec};
 use panelkit_linalg::ops::norms::frobenius;
 use panelkit_linalg::opt::simplex::{
-    project_bounded_simplex, project_simplex, sc_weights, sc_weights_bounded, solve_bounded,
-    solve_fw, solve_pg, WeightBounds,
+    WeightBounds, project_bounded_simplex, project_simplex, sc_weights, sc_weights_bounded,
+    solve_bounded, solve_fw, solve_pg,
 };
 use panelkit_linalg::opt::softthresh::svt;
 use panelkit_linalg::rng::Xoshiro256pp;
@@ -614,10 +614,11 @@ fn bounded_solver_matches_brute_force() {
         let sum: f64 = sol.w.iter().sum();
         assert!((sum - 1.0).abs() < 1e-9, "sum {sum}");
         let feas = bounds.feasible_for(3);
-        assert!(sol
-            .w
-            .iter()
-            .all(|&x| x >= feas.lo - 1e-9 && x <= feas.hi + 1e-9));
+        assert!(
+            sol.w
+                .iter()
+                .all(|&x| x >= feas.lo - 1e-9 && x <= feas.hi + 1e-9)
+        );
     }
 }
 

@@ -31,10 +31,10 @@
 //!   total dollar lift, rather than the equal-weighted average effect.
 
 use crate::panel::Panel;
-use crate::sc::augmented::{fit_series as asc_fit_series, AscConfig};
+use crate::sc::augmented::{AscConfig, fit_series as asc_fit_series};
+use panelkit_linalg::Mat;
 use panelkit_linalg::ops::matmul::matvec;
 use panelkit_linalg::opt::simplex::sc_weights;
-use panelkit_linalg::Mat;
 
 /// Pooling target for the CP-ASC family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
