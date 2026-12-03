@@ -8,6 +8,29 @@ bumps may add features, patch bumps fix behavior).
 The single source of truth for the version is `Cargo.toml [workspace.package]`
 (mirrored in `pyproject.toml`); `panelkit.__version__` derives from it.
 
+## [Unreleased]
+
+### Fixed
+- **CP-ASC conformal p-value with `block_len < t_post`.** The p-value used to
+  score only the first `block_len` post periods. Effects in later periods were
+  never tested, and the reference blocks inside the rest of the post window
+  carried exactly those effects, so a late-onset lift produced a near-uniform
+  p-value. On the test suite's DGP the old test detected 0 of 100 late-onset
+  effects. The test now follows Chernozhukov–Wüthrich–Zhu (2021) moving-block
+  permutations over the **whole** post window. Every circular shift is scored
+  on its full post-length window by the largest `block_len`-block mean
+  |residual|, with exact ties broken by the whole-window mean. `block_len` now
+  sets the scale at which the window is scored, never which post periods count.
+  - The new test detects the same late-onset effect in every replication, and
+    null size holds at every block length tested.
+  - The default (`block_len=None`) is unchanged bit for bit.
+  - Values of `block_len` above the post length now clamp to the
+    whole-window test. They used to wrap the "post" block into the pre-period.
+  - Averaging per-block p-values was rejected: the average is not a valid
+    p-value without a factor-2 correction, and it detected none of the
+    late-onset effects. The `conformal_pvalue` doc comment gives the full
+    rationale.
+
 ## [0.3.0] — 2026-08-19
 
 First release since 0.2.8; it collects the feature work that had accumulated on

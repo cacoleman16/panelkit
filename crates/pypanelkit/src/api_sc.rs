@@ -394,7 +394,9 @@ pub fn bootstrap_mean(
 }
 
 /// Fit a CP-ASC-family estimator (novel). `mode` is "mspe" (CP-ASC),
-/// "stratified" (Strat-CP-ASC), or "cumulative" (C-AS-CP-ASC).
+/// "stratified" (Strat-CP-ASC), or "cumulative" (C-AS-CP-ASC). `block_len` is
+/// the block scale of the conformal test's whole-post-window statistic
+/// (`None` = one block spanning the post window); see `CpascConfig::block_len`.
 #[pyfunction]
 #[pyo3(signature = (y, treated, treat_time, mode="mspe", n_strata=3, block_len=None, sc_ridge=0.0, aug_lambda=None))]
 #[allow(clippy::too_many_arguments)]

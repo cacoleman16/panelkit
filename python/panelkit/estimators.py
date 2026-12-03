@@ -647,7 +647,7 @@ class _CPASCResult:
 
     @property
     def p_value(self) -> float:
-        """Conformal block-permutation p-value."""
+        """Conformal moving-block permutation p-value for H0: no effect."""
         return self._raw.p_value
 
     @property
@@ -704,6 +704,19 @@ class CPASC:
       pool within each, average — robust to a single extremal large unit.
     - ``"cumulative"`` (C-AS-CP-ASC): baseline-size-weighted target (maps to
       total/cumulative dollar lift rather than the equal-weighted average).
+
+    Parameters
+    ----------
+    block_len:
+        Block scale (periods) for the conformal moving-block test. The p-value
+        always uses the **whole** post window: each circular shift of the
+        null-imposed residual path is scored on its full post-length window,
+        cut into consecutive ``block_len`` blocks, by the largest block mean
+        ``|residual|``. Set it near the length of the shortest effect episode
+        you want to catch (a late-onset or transient effect). ``None`` (or any
+        value ``>=`` the post-period length) scores the window as one block,
+        which is the most powerful choice for an effect that persists through
+        the post period.
     """
 
     def __init__(
