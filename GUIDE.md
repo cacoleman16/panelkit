@@ -357,7 +357,9 @@ Historical placebo with injected multiplicative lift on your real panel, across
 the methods you ask for. Returns a report with:
 
 - **MDE three ways**: `% lift`, `absolute` per-period, and `cumulative` over the
-  window, each with confidence intervals.
+  window, at the target power and α. These are point values. The uncertainty
+  view is the estimate-accuracy panel: the (1 − α) range of the estimated lift
+  across historical windows at each injected lift (`est_lo` / `est_hi`).
 - a **0–100 confidence score**, a one-line **verdict**, and plain-language
   **warnings** (weak fit, volatility, seasonality, holdout, donor count).
 - `rep.summary()` (text) and `rep.plot(path)` (3-panel figure: power curves,
@@ -575,7 +577,7 @@ cells are flagged so you can grow or merge them before spending.
 ### What the design layer gives you
 
 Multi-method power (SC/ASC/SDID plus a weighted-average **ensemble** and a
-naive-DiD baseline), MDE in %/absolute/cumulative with CIs, an explicit 0–100
+naive-DiD baseline), MDE in %/absolute/cumulative, an explicit 0–100
 confidence score + one-line verdict, seasonality/stability/holdout guardrails with
 plain-English warnings, a specification-tradeoff sweep, multi-cell designs,
 **post-test evaluation** (`evaluate()`), and publication-clean figures out of the
