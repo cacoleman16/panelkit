@@ -1,7 +1,7 @@
 //! Python entry points for the geo-design engine (power, diagnostics, selection).
 
 use numpy::PyReadonlyArray2;
-use panelkit_geo::selection::{select_markets, SelectConfig};
+use panelkit_geo::selection::{SelectConfig, select_markets};
 use panelkit_geo::types::{FitOptions, Method};
 use panelkit_geo::{diagnostics, power_curve, power_curve_ensemble};
 use pyo3::exceptions::PyValueError;
@@ -48,7 +48,7 @@ pub fn geo_power(
         bounds: validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?,
     };
     let mat = mat_from_numpy(&y);
-    let pr = py.allow_threads(move || {
+    let pr = py.detach(move || {
         power_curve(
             &mat,
             &treated,
@@ -148,7 +148,7 @@ pub fn geo_power_ensemble(
         bounds: validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?,
     };
     let mat = mat_from_numpy(&y);
-    let (pr, used) = py.allow_threads(move || {
+    let (pr, used) = py.detach(move || {
         power_curve_ensemble(
             &mat,
             &treated,
@@ -184,6 +184,7 @@ pub fn geo_power_ensemble(
 #[pyfunction]
 #[pyo3(signature = (y, treated, test_len))]
 pub fn geo_diagnostics(
+    py: Python<'_>,
     y: PyReadonlyArray2<f64>,
     treated: Vec<usize>,
     test_len: usize,
@@ -196,7 +197,7 @@ pub fn geo_diagnostics(
         )));
     }
     let mat = mat_from_numpy(&y);
-    let d = diagnostics(&mat, &treated, test_len);
+    let d = py.detach(move || diagnostics(&mat, &treated, test_len));
     Ok(PyGeoDiagnostics {
         holdout_pct: d.holdout_pct,
         pre_fit_rel: d.pre_fit_rel,
@@ -301,7 +302,7 @@ pub fn geo_select(
             },
         },
     };
-    let ranked = py.allow_threads(move || select_markets(&mat, &cfg));
+    let ranked = py.detach(move || select_markets(&mat, &cfg));
     Ok(ranked
         .into_iter()
         .map(|c| PyMarketCandidate {

@@ -1,9 +1,9 @@
 //! Synthetic-control estimator correctness on planted-effect panels.
 
-use panelkit_estimators::sc::{fit_sc, ScConfig};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::sc::{ScConfig, fit_sc};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// Build a panel where the treated unit is, in the pre-period, an exact convex
 /// combination of two donors; in the post-period we add a known constant effect

@@ -2,12 +2,12 @@
 //! and market selection.
 
 use panelkit_geo::power::{power_curve, power_curve_ensemble};
-use panelkit_geo::selection::{select_markets, SelectConfig};
-use panelkit_geo::types::{FitOptions, Method, BASE_METHODS};
-use panelkit_geo::{diagnostics, Diagnostics};
+use panelkit_geo::selection::{SelectConfig, select_markets};
+use panelkit_geo::types::{BASE_METHODS, FitOptions, Method};
+use panelkit_geo::{Diagnostics, diagnostics};
+use panelkit_linalg::Mat;
 use panelkit_linalg::opt::simplex::WeightBounds;
 use panelkit_linalg::rng::Xoshiro256pp;
-use panelkit_linalg::Mat;
 
 /// A clean factor-model geo panel: N markets, T periods, no real treatment.
 /// Market 0 is a tight convex mix of two donors (so SC fits it well).
@@ -348,4 +348,35 @@ fn donor_weight_bounds_change_the_power_curve() {
         capped.se_null
     );
     assert!(capped.se_null.is_finite());
+}
+
+/// The detection threshold controls false positives for the *upcoming* test at
+/// any window count: at lift 0, the share of historical windows flagged never
+/// exceeds α, and with too few windows to reach level α nothing is flagged.
+#[test]
+fn null_detection_rate_never_exceeds_alpha() {
+    let y = geo_panel(15, 60, 3);
+    for (lookback, alpha) in [(5, 0.1), (9, 0.1), (19, 0.1), (40, 0.1), (25, 0.2)] {
+        let r = power_curve(
+            &y,
+            &[0],
+            4,
+            &[0.0, 0.05],
+            Method::Sc,
+            alpha,
+            0.8,
+            8,
+            Some(lookback),
+            FitOptions::default(),
+        );
+        assert_eq!(r.n_windows, lookback);
+        let p0 = r.points[0].power;
+        assert!(
+            p0 <= alpha + 1e-12,
+            "{lookback} windows, alpha {alpha}: null power {p0}"
+        );
+        if (lookback as f64) < 1.0 / alpha - 1.0 {
+            assert!(r.crit.is_infinite() && r.mde_pct.is_none());
+        }
+    }
 }

@@ -17,3 +17,6 @@ panelkit-linalg = { workspace = true }
 panelkit-estimators = { workspace = true }
 panelkit-inference = { workspace = true }
 rayon = { workspace = true, optional = true }
+
+[lints]
+workspace = true

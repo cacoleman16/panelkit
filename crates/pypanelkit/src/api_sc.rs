@@ -1,17 +1,17 @@
 //! Python entry points for the synthetic-control family.
 
 use numpy::{PyArray1, PyReadonlyArray2, PyReadonlyArray3};
-use panelkit_estimators::mcnnm::{fit_mcnnm_at, McnnmConfig};
-use panelkit_estimators::sc::cpasc::{fit_at as fit_cpasc_at, CpascConfig, PoolMode};
+use panelkit_estimators::mcnnm::{McnnmConfig, fit_mcnnm_at};
+use panelkit_estimators::sc::cpasc::{CpascConfig, PoolMode, fit_at as fit_cpasc_at};
 use panelkit_estimators::sc::{
-    fit_asc_at, fit_at, fit_fp_at, fit_rsc_at, fit_sdid_at, sdid_jackknife_loo_atts, AscConfig,
-    FpConfig, RscConfig, ScConfig, SdidConfig,
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at, fit_fp_at,
+    fit_rsc_at, fit_sdid_at, sdid_jackknife_loo_atts,
 };
 use panelkit_estimators::{Panel, ScFit};
 use panelkit_inference::{
-    asc_att_many, block_bootstrap_mean, fp_att_many, jackknife_se, normal_quantile, percentile_ci,
-    rsc_att_many, sc_att_many, sc_placebo_method, sdid_att_many, stationary_bootstrap_mean,
-    PlaceboResult, ScMethod,
+    PlaceboResult, ScMethod, asc_att_many, block_bootstrap_mean, fp_att_many, jackknife_se,
+    normal_quantile, percentile_ci, rsc_att_many, sc_att_many, sc_placebo_method, sdid_att_many,
+    stationary_bootstrap_mean,
 };
 use panelkit_linalg::Mat;
 use pyo3::exceptions::PyValueError;
@@ -56,10 +56,16 @@ fn attach_placebo(result: &mut PyScResult, pb: &PlaceboResult, att: f64, level: 
     // null draws of the ATT estimator, in outcome units. The RMSPE ratios are
     // dimensionless test statistics — the right input for the p-value, the
     // wrong one for an SE/CI.
+    //
+    // The interval inverts the placebo test: `att = θ + e` with `e` drawn from
+    // the placebo null, so θ is retained iff `att − θ` lies inside the null's
+    // central `level` range — `[att − q_hi, att − q_lo]`. (Adding the quantiles
+    // instead mirrors the interval, which miscovers whenever the null is skewed,
+    // as it is with few donors or a few volatile ones.)
     let null_ci = percentile_ci(0.0, &pb.placebo_atts, level);
     result.se = Some(null_ci.se);
-    result.ci_lower = Some(att + null_ci.lower);
-    result.ci_upper = Some(att + null_ci.upper);
+    result.ci_lower = Some(att - null_ci.upper);
+    result.ci_upper = Some(att - null_ci.lower);
     result.placebo_atts = Some(pb.placebo_atts.clone());
 }
 
@@ -95,7 +101,7 @@ pub fn fit_sc(
     // Everything below is pure Rust on the copied panel — release the GIL so
     // a J-donor placebo run can use every core (and other Python threads keep
     // running during a long fit).
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = ScConfig {
             ridge,
@@ -142,7 +148,7 @@ pub fn fit_asc(
     validate::check_unit_interval("level", level)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = AscConfig {
             sc_ridge,
@@ -188,7 +194,7 @@ pub fn fit_sdid(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown SDID inference '{other}' (expected none/placebo/jackknife)"
-            )))
+            )));
         }
     }
     if inference == "jackknife" && treated.len() < 2 {
@@ -200,7 +206,7 @@ pub fn fit_sdid(
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let inference = inference.to_string();
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = SdidConfig { zeta_scale, bounds };
         let fit = fit_sdid_at(&panel, treat_time, cfg);
@@ -253,7 +259,7 @@ pub fn fit_fp(
     validate::check_unit_interval("level", level)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = FpConfig { ridge, bounds };
         let fit = fit_fp_at(&panel, treat_time, cfg);
@@ -298,7 +304,7 @@ pub fn fit_rsc(
         validate::check_min_count("rank", r, 1)?;
     }
     let mat = mat_from_numpy(&y);
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = RscConfig {
             rank,
@@ -349,7 +355,7 @@ pub fn fit_mcnnm(
     let mat = mat_from_numpy(&y);
     // MC-NNM is the heavy estimator (an SVD per SoftImpute iteration) —
     // release the GIL for the whole fit.
-    Ok(py.allow_threads(move || {
+    Ok(py.detach(move || {
         let panel = Panel::block(mat, &treated, treat_time);
         let cfg = McnnmConfig {
             lambda: lambda_,
@@ -368,6 +374,7 @@ pub fn fit_mcnnm(
 #[pyfunction]
 #[pyo3(signature = (series, kind="block", block_len=4, n_reps=2000, seed=0, level=0.95))]
 pub fn bootstrap_mean(
+    py: Python<'_>,
     series: Vec<f64>,
     kind: &str,
     block_len: usize,
@@ -381,15 +388,16 @@ pub fn bootstrap_mean(
     validate::check_min_count("block_len", block_len, 1)?;
     validate::check_min_count("n_reps", n_reps, 1)?;
     validate::check_unit_interval("level", level)?;
-    let (ci, _draws) = match kind {
-        "block" => block_bootstrap_mean(&series, block_len, n_reps, seed, level),
-        "stationary" => stationary_bootstrap_mean(&series, block_len, n_reps, seed, level),
+    let resample = match kind {
+        "block" => block_bootstrap_mean,
+        "stationary" => stationary_bootstrap_mean,
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown bootstrap kind '{other}' (expected block/stationary)"
-            )))
+            )));
         }
     };
+    let (ci, _draws) = py.detach(|| resample(&series, block_len, n_reps, seed, level));
     Ok((ci.se, ci.lower, ci.upper))
 }
 
@@ -401,6 +409,7 @@ pub fn bootstrap_mean(
 #[pyo3(signature = (y, treated, treat_time, mode="mspe", n_strata=3, block_len=None, sc_ridge=0.0, aug_lambda=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn fit_cpasc(
+    py: Python<'_>,
     y: PyReadonlyArray2<f64>,
     treated: Vec<usize>,
     treat_time: usize,
@@ -417,7 +426,7 @@ pub fn fit_cpasc(
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown CP-ASC mode '{other}' (expected mspe/stratified/cumulative)"
-            )))
+            )));
         }
     };
     let (n, t) = validate::check_panel(&y)?;
@@ -431,17 +440,22 @@ pub fn fit_cpasc(
     if let Some(b) = block_len {
         validate::check_min_count("block_len", b, 1)?;
     }
-    let panel = Panel::block(mat_from_numpy(&y), &treated, treat_time);
-    let cfg = CpascConfig {
-        asc: AscConfig {
-            sc_ridge,
-            aug_lambda,
-            ..AscConfig::default()
-        },
-        mode: pool,
-        block_len,
-    };
-    let fit = fit_cpasc_at(&panel, treat_time, cfg);
+    let mat = mat_from_numpy(&y);
+    // One ASC fit per treated unit plus a null-imposed refit and a block
+    // permutation — release the GIL like every other heavy entry point.
+    let fit = py.detach(move || {
+        let panel = Panel::block(mat, &treated, treat_time);
+        let cfg = CpascConfig {
+            asc: AscConfig {
+                sc_ridge,
+                aug_lambda,
+                ..AscConfig::default()
+            },
+            mode: pool,
+            block_len,
+        };
+        fit_cpasc_at(&panel, treat_time, cfg)
+    });
     Ok(PyCpascResult {
         att: fit.att,
         p_value: fit.p_value,
@@ -460,9 +474,12 @@ pub fn fit_cpasc(
 /// `y3` is a stack of panels `(R, N, T)` — replication `r` is an `N×T` panel
 /// sharing the same `treated`/`treat_time`. Returns an array of `R` ATTs, one
 /// per replication, computed in parallel in Rust with the GIL released.
-/// `method` is "sc", "asc", or "sdid".
+/// `method` is "sc", "asc", "sdid", "fp", or "rsc". Every estimator setting is
+/// threaded through, so a batch reproduces a loop of single fits exactly:
+/// `ridge` is SC/FP/RSC's ridge and ASC's `sc_ridge`; `penalty` is SC's
+/// Abadie–L'Hour penalty; `aug_lambda` is ASC's; `rank`/`energy` are RSC's.
 #[pyfunction]
-#[pyo3(signature = (y3, treated, treat_time, method="sc", ridge=0.0, zeta_scale=1.0, min_weight=0.0, max_weight=1.0))]
+#[pyo3(signature = (y3, treated, treat_time, method="sc", ridge=0.0, zeta_scale=1.0, min_weight=0.0, max_weight=1.0, penalty=0.0, aug_lambda=None, rank=None, energy=0.999))]
 #[allow(clippy::too_many_arguments)]
 pub fn fit_many<'py>(
     py: Python<'py>,
@@ -474,6 +491,10 @@ pub fn fit_many<'py>(
     zeta_scale: f64,
     min_weight: f64,
     max_weight: f64,
+    penalty: f64,
+    aug_lambda: Option<f64>,
+    rank: Option<usize>,
+    energy: f64,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let view = y3.as_array();
     let (r, n, t) = (view.shape()[0], view.shape()[1], view.shape()[2]);
@@ -484,6 +505,16 @@ pub fn fit_many<'py>(
     }
     validate::check_treated(&treated, n)?;
     validate::check_treat_time(treat_time, t)?;
+    validate::check_nonneg("ridge", ridge)?;
+    validate::check_nonneg("zeta_scale", zeta_scale)?;
+    validate::check_nonneg("penalty", penalty)?;
+    if let Some(l) = aug_lambda {
+        validate::check_pos("aug_lambda", l)?;
+    }
+    if let Some(k) = rank {
+        validate::check_min_count("rank", k, 1)?;
+    }
+    validate::check_unit_interval("energy", energy)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
 
     // Build the panels while the GIL is held (we touch the numpy buffer here),
@@ -509,14 +540,14 @@ pub fn fit_many<'py>(
     // The fitting is pure Rust — release the GIL so rayon can use every core.
     let method = method.to_string();
     let atts = py
-        .allow_threads(move || match method.as_str() {
+        .detach(move || match method.as_str() {
             "sc" => Ok(sc_att_many(
                 panels,
                 treat_time,
                 ScConfig {
                     ridge,
+                    penalty,
                     bounds,
-                    ..ScConfig::default()
                 },
             )),
             "asc" => Ok(asc_att_many(
@@ -524,7 +555,7 @@ pub fn fit_many<'py>(
                 treat_time,
                 AscConfig {
                     sc_ridge: ridge,
-                    aug_lambda: None,
+                    aug_lambda,
                     bounds,
                 },
             )),
@@ -534,7 +565,15 @@ pub fn fit_many<'py>(
                 SdidConfig { zeta_scale, bounds },
             )),
             "fp" => Ok(fp_att_many(panels, treat_time, FpConfig { ridge, bounds })),
-            "rsc" => Ok(rsc_att_many(panels, treat_time, RscConfig::default())),
+            "rsc" => Ok(rsc_att_many(
+                panels,
+                treat_time,
+                RscConfig {
+                    rank,
+                    energy,
+                    ridge,
+                },
+            )),
             other => Err(format!(
                 "unknown method '{other}' (expected sc/asc/sdid/fp/rsc)"
             )),

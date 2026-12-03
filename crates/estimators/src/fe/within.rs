@@ -5,9 +5,8 @@
 //!   ỹ_it = y_it − ȳ_i· − ȳ_·t + ȳ_··
 //! ```
 //! (subtract the unit mean and the time mean, add back the grand mean). This
-//! absorbs unit and time fixed effects exactly. panelkit panels are balanced,
-//! so we use the closed form; an iterative alternating-projections version is
-//! provided for the (future) unbalanced case.
+//! absorbs unit and time fixed effects exactly. panelkit panels are always
+//! balanced, so the closed form is all that is needed.
 
 use panelkit_linalg::Mat;
 

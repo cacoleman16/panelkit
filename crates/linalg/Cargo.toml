@@ -8,3 +8,5 @@ authors.workspace = true
 repository.workspace = true
 description = "Pure-Rust, dependency-free dense linear algebra and optimization core for panelkit."
 
+[lints]
+workspace = true

@@ -14,8 +14,8 @@
 
 use crate::types::{FitOptions, Method, PowerPoint, PowerResult};
 use panelkit_estimators::sc::{
-    fit_asc_at, fit_at as fit_sc_at, fit_fp_at, fit_rsc_at, fit_sdid_at, AscConfig, FpConfig,
-    RscConfig, ScConfig, SdidConfig,
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at as fit_sc_at,
+    fit_fp_at, fit_rsc_at, fit_sdid_at,
 };
 use panelkit_estimators::{Panel, ScFit};
 use panelkit_inference::par_map_items;
@@ -131,6 +131,26 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
     sorted[lo] * (1.0 - frac) + sorted[hi] * frac
 }
 
+/// Detection threshold from the sorted |ATT| null of `n` historical windows:
+/// the conformal order statistic `|ATT|_(k)`, `k = ⌈(1 − α)(n + 1)⌉`.
+///
+/// The upcoming test is one more window exchangeable with the historical ones,
+/// so `P(|ATT_new| > |ATT|_(k)) ≤ α` exactly — false-positive control holds at
+/// any `n`. (An interpolated `1 − α` quantile does not: with 5 windows at
+/// α = 0.1 it flags a zero effect 20% of the time.) With `n < 1/α − 1` windows
+/// no threshold achieves level α, so this is `+∞`: nothing is detectable and the
+/// MDE is reported as not reached rather than overstated.
+fn conformal_crit(sorted_abs: &[f64], alpha: f64) -> f64 {
+    let n = sorted_abs.len();
+    // Small slack so e.g. (1 − 0.05)·20 = 19.000000000000004 still ceils to 19.
+    let k = ((1.0 - alpha) * (n as f64 + 1.0) - 1e-9).ceil().max(1.0) as usize;
+    if k > n {
+        f64::INFINITY
+    } else {
+        sorted_abs[k - 1]
+    }
+}
+
 fn std_dev(x: &[f64]) -> f64 {
     let n = x.len();
     if n < 2 {
@@ -204,7 +224,7 @@ pub fn power_curve(
     });
     let mut abs_null: Vec<f64> = null_atts.iter().map(|a| a.abs()).collect();
     abs_null.sort_by(f64::total_cmp);
-    let crit = quantile(&abs_null, 1.0 - alpha);
+    let crit = conformal_crit(&abs_null, alpha);
     let se_null = std_dev(&null_atts);
 
     // Power at each lift.
@@ -330,7 +350,7 @@ pub fn power_curve_ensemble(
     let null_atts: Vec<f64> = null_by_window.iter().map(|a| combine(a)).collect();
     let mut abs_null: Vec<f64> = null_atts.iter().map(|a| a.abs()).collect();
     abs_null.sort_by(f64::total_cmp);
-    let crit = quantile(&abs_null, 1.0 - alpha);
+    let crit = conformal_crit(&abs_null, alpha);
     let se_null = std_dev(&null_atts);
 
     let mut points = Vec::with_capacity(lifts.len());

@@ -30,9 +30,9 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
+use panelkit_linalg::Mat;
 use panelkit_linalg::opt::softthresh::svt;
 use panelkit_linalg::rng::Xoshiro256pp;
-use panelkit_linalg::Mat;
 
 /// Configuration for MC-NNM.
 #[derive(Clone, Copy, Debug)]
@@ -274,13 +274,13 @@ pub fn fit_at(panel: &Panel, t0: usize, cfg: McnnmConfig) -> ScFit {
     let y = panel.y().clone();
     let (n, t) = y.shape();
 
-    // Observed mask (column-major): missing = treated unit in a post period.
+    // Observed mask (column-major): missing = a treated unit at or after `t0`
+    // — the same split every other `fit_at` uses, so a caller's `t0` (not the
+    // panel's own adoption date) decides which cells are imputed.
     let mut observed = vec![true; n * t];
-    for i in 0..n {
-        for p in 0..t {
-            if panel.is_treated(i, p) {
-                observed[i + p * n] = false;
-            }
+    for &i in &panel.treated_units() {
+        for p in t0..t {
+            observed[i + p * n] = false;
         }
     }
 

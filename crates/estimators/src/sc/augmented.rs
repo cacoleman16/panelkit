@@ -23,11 +23,11 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
+use panelkit_linalg::Mat;
 use panelkit_linalg::factor::cholesky::Cholesky;
 use panelkit_linalg::ops::matmul::{matvec, syrk_aat};
 use panelkit_linalg::ops::norms::nrm2;
-use panelkit_linalg::opt::simplex::{sc_weights_bounded, WeightBounds};
-use panelkit_linalg::Mat;
+use panelkit_linalg::opt::simplex::{WeightBounds, sc_weights_bounded};
 
 /// Configuration for augmented SC.
 #[derive(Clone, Copy, Debug)]
@@ -143,7 +143,7 @@ pub fn fit_series(
     let mut cf_post = vec![0.0; t_post];
     for t in 0..t_post {
         let dpost_row = donor_post.row_copy(t); // length J
-                                                // SC part: donor_post[t,·] · w
+        // SC part: donor_post[t,·] · w
         let sc_part: f64 = dpost_row.iter().zip(w.iter()).map(|(a, b)| a * b).sum();
         // Ridge map: η_t = (Z̃₀Z̃₀ᵀ + λI)⁻¹ Z̃₀ donor_post[t,·]
         let aug = match &chol {

@@ -1,22 +1,23 @@
-//! Callaway & Sant'Anna (2021) group-time ATTs with a never-treated comparison
-//! group, plus event-study and overall aggregations.
+//! Callaway & Sant'Anna (2021) group-time ATTs, plus event-study, per-cohort
+//! and overall aggregations.
 //!
 //! For cohort `g` (units first treated at period `g`) and period `t`, using the
-//! base period `g−1`:
+//! base period `g−1−a` (`a` = allowed anticipation periods):
 //! ```text
-//!   ATT(g,t) = E[Y_t − Y_{g−1} | G = g] − E[Y_t − Y_{g−1} | never-treated]
+//!   ATT(g,t) = E[Y_t − Y_base | G = g] − E[Y_t − Y_base | comparison]
 //! ```
-//! a difference of two long-difference sample means. Each ATT(g,t) carries a
-//! unit-level **influence function** so that any linear aggregation (event-study
-//! by relative time, or the overall ATT) gets a correct standard error, and so
-//! the multiplier bootstrap can resample the influence functions directly.
-//!
-//! This is the "simple" (no-covariate, never-treated) variant; the not-yet-
-//! treated and doubly-robust variants are clean extensions of the same scaffold.
+//! a difference of two long-difference sample means. The comparison group is
+//! the never-treated units, or the not-yet-treated ones ([`ControlGroup`]).
+//! With unit covariates, the comparison long-difference is regression-adjusted
+//! (outcome regression on `[1, X]`), with the first-step estimation reflected in
+//! the influence function. Each ATT(g,t) carries a unit-level **influence
+//! function**, so any linear aggregation (event study by relative time,
+//! per-cohort, or overall) gets a correct standard error, and the multiplier
+//! bootstrap can resample the influence functions directly.
 
 use crate::panel::Panel;
-use panelkit_linalg::solve::ols;
 use panelkit_linalg::Mat;
+use panelkit_linalg::solve::ols;
 
 /// Fit a regression-adjustment model: OLS of the long-difference `dy` on
 /// `[1, X]` among the comparison units. Returns `Some(beta)` (length `K+1`) when
@@ -363,9 +364,12 @@ pub fn fit_with_anticipation(
 
     // Overall ATT ("simple"): cohort-size-weighted average over post (g,t) cells.
     let post: Vec<&GroupTimeAtt> = group_time.iter().filter(|gt| gt.event_time >= 0).collect();
+    // No identified post-treatment cell (e.g. every unit adopts at once and
+    // there is no not-yet-treated comparison left): the effect is not
+    // identified, so report NaN rather than a confident-looking 0 ± 0.
     let (overall_att, overall_se, overall_influence) = match aggregate(&post) {
         Some(agg) => (agg.att, agg.se, agg.influence),
-        None => (0.0, 0.0, Vec::new()),
+        None => (f64::NAN, f64::NAN, Vec::new()),
     };
 
     // Per-cohort ("group") aggregation: ATT_g = average of cohort g's post
@@ -400,7 +404,7 @@ pub fn fit_with_anticipation(
     let member_refs: Vec<&GroupTimeAtt> = group_members.iter().collect();
     let (overall_group_att, overall_group_se) = match aggregate(&member_refs) {
         Some(agg) => (agg.att, agg.se),
-        None => (0.0, 0.0),
+        None => (f64::NAN, f64::NAN),
     };
 
     CsResult {

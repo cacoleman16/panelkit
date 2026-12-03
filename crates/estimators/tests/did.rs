@@ -4,13 +4,13 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use panelkit_estimators::did::{
-    bacon_decompose, fit_callaway, fit_callaway_with, fit_callaway_with_anticipation, fit_sunab,
-    fit_twfe, BaconKind, ControlGroup,
-};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::did::{
+    BaconKind, ControlGroup, bacon_decompose, fit_callaway, fit_callaway_with,
+    fit_callaway_with_anticipation, fit_sunab, fit_twfe,
+};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// Staggered-adoption panel. Three groups: never-treated, early cohort (treated
 /// at `g1`) and late cohort (treated at `g2`). Each treated unit gets a constant
@@ -285,10 +285,12 @@ fn bacon_flags_forbidden_comparison_weight() {
         "expected positive forbidden-comparison weight"
     );
     // There is at least one forbidden component.
-    assert!(bacon
-        .components
-        .iter()
-        .any(|c| c.kind == BaconKind::LaterVsEarlierForbidden));
+    assert!(
+        bacon
+            .components
+            .iter()
+            .any(|c| c.kind == BaconKind::LaterVsEarlierForbidden)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -578,4 +580,27 @@ fn cs_anticipation_shifts_the_base_period() {
         );
     }
     assert!((cs1.overall_att - tau).abs() < 1e-10);
+}
+
+#[test]
+fn unidentified_designs_report_nan_not_zero() {
+    use panelkit_estimators::did::{ControlGroup, bacon_decompose, fit_callaway_with, fit_twfe};
+    // Every unit adopts at period 3; no never-treated units.
+    let (n, t) = (6, 8);
+    let mut y = Mat::zeros(n, t);
+    for i in 0..n {
+        for p in 0..t {
+            y.set(
+                i,
+                p,
+                i as f64 + 0.3 * p as f64 + if p >= 3 { 10.0 } else { 0.0 },
+            );
+        }
+    }
+    let panel = Panel::new(y, vec![Some(3); n]);
+    let tw = fit_twfe(&panel);
+    assert!(tw.att.is_nan() && tw.se.is_nan());
+    let cs = fit_callaway_with(&panel, ControlGroup::NotYetTreated);
+    assert!(cs.overall_att.is_nan() && cs.overall_se.is_nan());
+    assert!(bacon_decompose(&panel).twfe.is_nan());
 }

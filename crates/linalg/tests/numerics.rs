@@ -14,8 +14,8 @@ use panelkit_linalg::matrix::Mat;
 use panelkit_linalg::ops::matmul::{matmul, matvec};
 use panelkit_linalg::ops::norms::frobenius;
 use panelkit_linalg::opt::simplex::{
-    project_bounded_simplex, project_simplex, sc_weights, sc_weights_bounded, solve_bounded,
-    solve_fw, solve_pg, WeightBounds,
+    WeightBounds, project_bounded_simplex, project_simplex, sc_weights, sc_weights_bounded,
+    solve_bounded, solve_fw, solve_pg,
 };
 use panelkit_linalg::opt::softthresh::svt;
 use panelkit_linalg::rng::Xoshiro256pp;
@@ -614,10 +614,11 @@ fn bounded_solver_matches_brute_force() {
         let sum: f64 = sol.w.iter().sum();
         assert!((sum - 1.0).abs() < 1e-9, "sum {sum}");
         let feas = bounds.feasible_for(3);
-        assert!(sol
-            .w
-            .iter()
-            .all(|&x| x >= feas.lo - 1e-9 && x <= feas.hi + 1e-9));
+        assert!(
+            sol.w
+                .iter()
+                .all(|&x| x >= feas.lo - 1e-9 && x <= feas.hi + 1e-9)
+        );
     }
 }
 
@@ -734,4 +735,129 @@ fn bounded_solver_is_invariant_to_outcome_scale() {
             );
         }
     }
+}
+
+// ---- least squares: scale invariance and rank deficiency ----------------------
+
+/// Reference least-squares fit on a design with columns of wildly different
+/// units (dollars ~1e13 next to shares ~0.5). Rank is a property of each
+/// column's direction, not its units, so nothing may be zeroed.
+#[test]
+fn ols_is_invariant_to_column_units() {
+    use panelkit_linalg::solve::ols;
+    let n = 50;
+    let mut rng = panelkit_linalg::rng::Xoshiro256pp::seed_from_u64(9);
+    let mut rows = Vec::with_capacity(n * 3);
+    let mut y = Vec::with_capacity(n);
+    for _ in 0..n {
+        let gdp = 1e13 + 3e12 * rng.next_normal();
+        let share = 0.5 + 0.1 * rng.next_normal();
+        rows.extend_from_slice(&[1.0, gdp, share]);
+        y.push(1.0 + 2e-13 * gdp + 5.0 * share + 0.05 * rng.next_normal());
+    }
+    let x = Mat::from_row_major(n, 3, &rows);
+    let b = ols(&x, &y).unwrap();
+    assert!((b[1] - 2e-13).abs() < 2e-14, "gdp coef {}", b[1]);
+    assert!((b[2] - 5.0).abs() < 0.5, "share coef {}", b[2]);
+    // Rescaling a column rescales its coefficient and nothing else.
+    let mut rows_t = rows.clone();
+    for r in 0..n {
+        rows_t[3 * r + 1] *= 1e-12; // dollars -> trillions
+    }
+    let bt = ols(&Mat::from_row_major(n, 3, &rows_t), &y).unwrap();
+    assert!((bt[1] * 1e-12 - b[1]).abs() < 1e-9 * b[1].abs());
+    assert!((bt[0] - b[0]).abs() < 1e-8 && (bt[2] - b[2]).abs() < 1e-8);
+}
+
+/// A column that duplicates (or is a combination of) earlier columns is
+/// aliased: its coefficient is 0 (R's `lm` convention: the later column is
+/// dropped) and the remaining coefficients are the least-squares fit of the
+/// reduced design — wherever the aliased column sits.
+#[test]
+fn ols_drops_aliased_columns_and_stays_least_squares() {
+    use panelkit_linalg::solve::ols;
+    let xs = [1.0, 3.0, 3.0, 4.0];
+    let y = [4.0, 0.0, 0.0, 3.0];
+    // Reduced-design truth: y ~ 1 + x.
+    let (slope, icpt) = (-13.0 / 19.0, 69.0 / 19.0);
+    for design in [
+        |x: f64| [1.0, 1.0, x], // duplicate intercept in the middle
+        |x: f64| [1.0, 0.0, x], // all-zero column in the middle
+        |x: f64| [1.0, x, 1.0], // duplicate intercept last
+    ] {
+        let rows: Vec<f64> = xs.iter().flat_map(|&x| design(x)).collect();
+        let b = ols(&Mat::from_row_major(4, 3, &rows), &y).unwrap();
+        let fitted: Vec<f64> = xs
+            .iter()
+            .map(|&x| {
+                let r = design(x);
+                r[0] * b[0] + r[1] * b[1] + r[2] * b[2]
+            })
+            .collect();
+        for (f, &x) in fitted.iter().zip(&xs) {
+            assert!((f - (icpt + slope * x)).abs() < 1e-12, "{b:?}");
+        }
+    }
+    let b = ols(
+        &Mat::from_row_major(
+            4,
+            3,
+            &[1.0, 1.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 3.0, 1.0, 1.0, 4.0],
+        ),
+        &y,
+    )
+    .unwrap();
+    assert_eq!(b[1], 0.0, "the later duplicate is the aliased one");
+    assert!((b[2] - slope).abs() < 1e-12 && (b[0] - icpt).abs() < 1e-12);
+}
+
+#[test]
+fn ols_rejects_mismatched_response_length() {
+    use panelkit_linalg::solve::ols;
+    let x = Mat::from_row_major(3, 1, &[1.0, 1.0, 1.0]);
+    assert!(ols(&x, &[1.0, 2.0, 3.0, 100.0]).is_err());
+    assert!(ols(&x, &[1.0, 2.0]).is_err());
+}
+
+/// Power iterations must sharpen, never degrade, the randomized SVD — even on a
+/// fast-decaying spectrum where repeated `A(AᵀY)` without re-orthonormalizing
+/// collapses every sample column onto the top singular direction.
+#[test]
+fn randomized_svd_power_iterations_are_stable() {
+    use panelkit_linalg::factor::randomized::randomized_svd;
+    let (m, n, k) = (60, 40, 8);
+    let mut rng = panelkit_linalg::rng::Xoshiro256pp::seed_from_u64(5);
+    let mut gauss = |r: usize, c: usize| {
+        let mut g = Mat::zeros(r, c);
+        for v in g.as_mut_slice().iter_mut() {
+            *v = rng.next_normal();
+        }
+        Qr::new(&g).unwrap().q_thin()
+    };
+    let (u, v) = (gauss(m, n), gauss(n, n));
+    for decay in [0.5_f64, 1.0] {
+        let sig: Vec<f64> = (0..n).map(|i| 10f64.powf(-decay * i as f64)).collect();
+        let mut us = u.clone();
+        for j in 0..n {
+            for x in us.col_mut(j) {
+                *x *= sig[j];
+            }
+        }
+        let a = matmul(&us, &v.transpose());
+        for n_iter in [0, 1, 2, 4] {
+            let r = randomized_svd(&a, k, 6, n_iter, 11);
+            for i in 0..k {
+                let rel = (r.s[i] - sig[i]).abs() / sig[i];
+                assert!(
+                    rel < 1e-4,
+                    "decay {decay}, n_iter {n_iter}: σ_{i} off by {rel:.2e}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cholesky_ridge_rejects_non_square_without_panicking() {
+    assert!(Cholesky::new_ridge(&Mat::zeros(3, 2), 1.0).is_err());
 }

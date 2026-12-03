@@ -162,7 +162,9 @@ pub fn decompose(panel: &Panel) -> BaconResult {
     // Normalize weights to sum to 1.
     let total_w: f64 = raw.iter().map(|r| r.3).sum();
     let mut components = Vec::with_capacity(raw.len());
-    let mut twfe = 0.0;
+    // With no 2×2 comparison at all (a single cohort and no never-treated
+    // units) the TWFE coefficient is not identified: NaN, not 0.
+    let mut twfe = if raw.is_empty() { f64::NAN } else { 0.0 };
     let mut forbidden_weight = 0.0;
     for (kind, treated, comp, s, beta) in raw {
         let w = if total_w > 0.0 { s / total_w } else { 0.0 };

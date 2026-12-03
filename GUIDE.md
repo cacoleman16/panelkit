@@ -459,6 +459,10 @@ ev.plot_effect_over_time("effect.png")  # pointwise + cumulative over time, w/ C
 ev.lift, ev.cumulative, ev.significant
 ```
 
+The placebo refits are independent, so `evaluate(..., n_jobs=-1)` spreads them
+over all cores (threads, which release the GIL inside the Rust core). Results
+are identical for any `n_jobs`.
+
 Inference defaults to **in-space placebo** (Abadie, `inference="placebo"`): every
 donor market is refit as if it were the treated one, and the spread of *their*
 post-period effects is the null reference — capturing out-of-sample extrapolation

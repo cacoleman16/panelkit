@@ -3,10 +3,10 @@
 //! under a real effect, large under the null, late-onset effects caught when
 //! `block_len < t_post`).
 
-use panelkit_estimators::sc::cpasc::{fit_at, CpascConfig, PoolMode};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::sc::cpasc::{CpascConfig, PoolMode, fit_at};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// Build a multi-treated panel: `n_treated` treated units (each an exact convex
 /// combo of two donors in the pre-period) plus donors. A constant effect `tau`
@@ -286,6 +286,41 @@ fn block_len_at_or_above_t_post_is_the_whole_window_test() {
             p_of(Some(b)).p_value,
             default.p_value,
             "block_len={b} should equal the whole-window test"
+        );
+    }
+}
+
+/// A launch metric that is exactly zero before the test: every unit fits its
+/// (all-zero) pre-period perfectly. The inverse-MSPE pooling weights used to
+/// overflow to `inf / inf` and collapse to 0, reporting a pooled ATT of 0.
+#[test]
+fn mspe_pooling_survives_perfect_pre_fits() {
+    let (n, t, t0, n_tr) = (12, 30, 24, 5);
+    let mut y = Mat::zeros(n, t);
+    let mut rng = Xoshiro256pp::seed_from_u64(4);
+    for i in 0..n {
+        for p in t0..t {
+            let effect = if i < n_tr { 5.0 } else { 0.0 };
+            y.set(i, p, 10.0 + effect + 0.3 * rng.next_normal());
+        }
+    }
+    let treated: Vec<usize> = (0..n_tr).collect();
+    let panel = Panel::block(y, &treated, t0);
+    for mode in [PoolMode::Mspe, PoolMode::Stratified { n_strata: 2 }] {
+        let cfg = CpascConfig {
+            mode,
+            ..CpascConfig::default()
+        };
+        let fit = fit_at(&panel, t0, cfg);
+        let wsum: f64 = fit.units.iter().map(|u| u.weight).sum();
+        assert!(
+            (wsum - 1.0).abs() < 1e-12,
+            "{mode:?}: weights sum to {wsum}"
+        );
+        assert!(
+            (fit.att - 5.0).abs() < 1.0,
+            "{mode:?}: pooled att {}",
+            fit.att
         );
     }
 }

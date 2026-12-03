@@ -2,4 +2,4 @@
 
 pub mod softimpute;
 
-pub use softimpute::{fit as fit_mcnnm, fit_at as fit_mcnnm_at, McnnmConfig};
+pub use softimpute::{McnnmConfig, fit as fit_mcnnm, fit_at as fit_mcnnm_at};

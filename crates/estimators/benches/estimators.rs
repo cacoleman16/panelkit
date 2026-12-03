@@ -1,12 +1,12 @@
 //! Criterion micro-benchmarks for the estimators at a realistic geo-panel size
 //! (200 units × 130 periods). Run with `cargo bench -p panelkit-estimators`.
 
-use criterion::{criterion_group, criterion_main, Criterion};
-use panelkit_estimators::mcnnm::{fit_mcnnm_at, McnnmConfig};
-use panelkit_estimators::sc::{fit_asc_at, fit_at, fit_sdid_at, AscConfig, ScConfig, SdidConfig};
+use criterion::{Criterion, criterion_group, criterion_main};
 use panelkit_estimators::Panel;
-use panelkit_linalg::rng::Xoshiro256pp;
+use panelkit_estimators::mcnnm::{McnnmConfig, fit_mcnnm_at};
+use panelkit_estimators::sc::{AscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at, fit_sdid_at};
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 fn make_panel(n: usize, t: usize, t0: usize) -> Panel {
     let mut rng = Xoshiro256pp::seed_from_u64(42);
