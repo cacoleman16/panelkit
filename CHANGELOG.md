@@ -8,6 +8,24 @@ bumps may add features, patch bumps fix behavior).
 The single source of truth for the version is `Cargo.toml [workspace.package]`
 (mirrored in `pyproject.toml`); `panelkit.__version__` derives from it.
 
+## [Unreleased]
+
+### Fixed
+- **Geo power: % estimates and absolute MDEs now use the right baseline.**
+  Every placebo window's ATT was read as a % of one full-history treated mean,
+  while the lift was injected on each window's own level. On a trending or
+  seasonal panel this skewed `est_mean` / `est_lo` / `est_hi`, reading too high
+  for windows above the average and too low below it (on a steady upward trend
+  a true 5% lift read as 6.5%). Each window's ATT is now divided by that window's
+  treated mean over its test periods. `mde_abs_per_period` and `mde_cumulative`
+  are now anchored to the treated level over the **last `test_len` periods**
+  (the most recent window) instead of the full-history mean, so they change on
+  any panel whose recent level differs from its average. `mde_pct` and power
+  are unchanged. On an outcome whose level is ~zero or changes sign across
+  windows (e.g. a demeaned panel), the % readouts are NaN, as they already were
+  for an all-zero panel. Applies to `power_curve`, `power_curve_ensemble` and
+  `GeoDesign.power()` / `multi_cell()` reports.
+
 ## [0.3.0] — 2026-08-19
 
 First release since 0.2.8; it collects the feature work that had accumulated on

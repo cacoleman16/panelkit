@@ -79,10 +79,18 @@ pub struct PowerPoint {
     pub lift_pct: f64,
     /// Detection rate at this lift (the power).
     pub power: f64,
-    /// Mean estimated lift (%) across simulations.
+    /// Mean estimated lift across the placebo windows, as a fraction. Each
+    /// window's ATT is divided by **that window's own** treated baseline, the
+    /// mean treated outcome over its test periods (the level the lift was
+    /// injected on), so the readout stays unbiased on a trending or seasonal
+    /// panel. NaN when the baseline is ~zero in some window or changes sign
+    /// across windows (e.g. an all-zero or demeaned outcome), where "% of
+    /// baseline" is undefined.
     pub est_pct_mean: f64,
-    /// Percentile CI on the estimated lift (%).
+    /// Lower end of the percentile CI (`alpha/2` quantile) of the per-window
+    /// estimated lift, on the same per-window baseline as `est_pct_mean`.
     pub est_pct_lo: f64,
+    /// Upper end of the percentile CI (`1 - alpha/2` quantile).
     pub est_pct_hi: f64,
 }
 
@@ -94,10 +102,20 @@ pub struct PowerResult {
     /// Minimum detectable effect (smallest lift with power ≥ `target_power`),
     /// as a fraction. `None` if not reached within the grid.
     pub mde_pct: Option<f64>,
-    /// MDE as an absolute per-period, per-treated-unit level change.
+    /// MDE as an absolute per-period, per-treated-unit level change:
+    /// `mde_pct × level`, where `level` is the mean treated outcome over the
+    /// **most recent** placebo window (the last `test_len` periods of history).
+    /// That is the closest observed proxy for the level the planned test will
+    /// run at; the full-history mean would understate the MDE on a rising
+    /// series and overstate it on a falling one. The anchor ignores `lookback`,
+    /// which only decides which windows form the noise distribution. If the
+    /// test will run at a different level (another season, say), rescale
+    /// `mde_pct` by the level you expect instead.
     pub mde_abs_per_period: Option<f64>,
     /// MDE as the cumulative incremental outcome over the whole test window
-    /// (summed across treated units and post periods).
+    /// (summed across treated units and post periods), on the same most-recent
+    /// level as `mde_abs_per_period`:
+    /// `mde_abs_per_period × n_treated × test_len`.
     pub mde_cumulative: Option<f64>,
     /// Critical |ATT| threshold from the historical null (level effect).
     pub crit: f64,

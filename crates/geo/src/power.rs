@@ -9,6 +9,12 @@
 //! procedure with **no** injected lift (the historical null), so it reflects the
 //! data's actual noise — not an assumed variance.
 //!
+//! Percentages are read **per window**: each window's estimated ATT is divided
+//! by that window's own treated level (the treated mean over its test periods,
+//! which is what the lift multiplies), so a trending or seasonal level does not
+//! bias the % estimate. The absolute MDE readouts are anchored to the most
+//! recent window's level; see [`PowerResult`].
+//!
 //! The fits are the heavy part (windows × lifts × methods × candidate markets);
 //! they run in parallel via the `parallel` feature.
 
@@ -106,16 +112,6 @@ fn injected_subpanel(y: &Mat, treated: &[usize], s: usize, end: usize, lift: f64
     Panel::block(m, treated, s)
 }
 
-/// `value` as a fraction of `base`, or NaN when the baseline is ~zero (the
-/// "% of baseline" readout is undefined for centered/all-zero panels).
-fn pct_of(value: f64, base: f64) -> f64 {
-    if base.abs() <= f64::EPSILON * 1e3 {
-        f64::NAN
-    } else {
-        value / base
-    }
-}
-
 fn quantile(sorted: &[f64], q: f64) -> f64 {
     let n = sorted.len();
     if n == 0 {
@@ -140,20 +136,97 @@ fn std_dev(x: &[f64]) -> f64 {
     (x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (n as f64 - 1.0)).sqrt()
 }
 
-/// Treated-average baseline level (mean over all periods of the mean-over-treated
-/// outcome) and the summed treated baseline (for the cumulative readout).
-fn treated_baseline(y: &Mat, treated: &[usize]) -> (f64, f64) {
-    let t = y.cols();
-    let mut per_unit_mean_sum = 0.0;
+/// Treated baseline level over periods `[s, end)`: the mean over the treated
+/// units and those periods. `injected_subpanel` multiplies exactly these cells by
+/// `1 + lift`, and the estimators' ATT is the post-period mean of the
+/// treated-average gap, so a perfectly estimated injected ATT on the window
+/// `[s, end)` is `lift × treated_level(y, treated, s, end)`.
+fn treated_level(y: &Mat, treated: &[usize], s: usize, end: usize) -> f64 {
+    let mut sum = 0.0;
     for &u in treated {
-        let mut s = 0.0;
-        for p in 0..t {
-            s += y.get(u, p);
+        for p in s..end {
+            sum += y.get(u, p);
         }
-        per_unit_mean_sum += s / t as f64;
     }
-    let base_mean = per_unit_mean_sum / treated.len().max(1) as f64;
-    (base_mean, per_unit_mean_sum)
+    sum / (treated.len() * (end - s)).max(1) as f64
+}
+
+/// Each placebo window's own baseline: the treated level over its test periods
+/// `[s, s + test_len)`, the level the injected lift is applied to.
+///
+/// `None` when a "% of baseline" readout is undefined: a window whose level is
+/// ~zero, or levels that change sign across windows (an all-zero, centered or
+/// demeaned outcome). A percentage of such a level is noise divided by ~zero.
+fn window_baselines(
+    y: &Mat,
+    treated: &[usize],
+    starts: &[usize],
+    test_len: usize,
+) -> Option<Vec<f64>> {
+    let bases: Vec<f64> = starts
+        .iter()
+        .map(|&s| treated_level(y, treated, s, s + test_len))
+        .collect();
+    let scale = bases.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
+    let tol = 1e-9 * scale;
+    let one_sign = bases.iter().all(|&b| b > tol) || bases.iter().all(|&b| b < -tol);
+    one_sign.then_some(bases)
+}
+
+/// Summarize one lift's per-window ATTs: the detection rate against `crit`, and
+/// the distribution of each window's ATT as a fraction of *that window's*
+/// baseline (all NaN when `bases` is `None`).
+fn power_point(
+    lift: f64,
+    atts: &[f64],
+    crit: f64,
+    bases: Option<&[f64]>,
+    alpha: f64,
+) -> PowerPoint {
+    let power = atts.iter().filter(|a| a.abs() > crit).count() as f64 / atts.len() as f64;
+    let (mean, lo, hi) = match bases {
+        Some(bases) => {
+            let mut est: Vec<f64> = atts.iter().zip(bases).map(|(a, b)| a / b).collect();
+            let mean = est.iter().sum::<f64>() / est.len() as f64;
+            est.sort_by(f64::total_cmp);
+            (
+                mean,
+                quantile(&est, alpha / 2.0),
+                quantile(&est, 1.0 - alpha / 2.0),
+            )
+        }
+        None => (f64::NAN, f64::NAN, f64::NAN),
+    };
+    PowerPoint {
+        lift_pct: lift,
+        power,
+        est_pct_mean: mean,
+        est_pct_lo: lo,
+        est_pct_hi: hi,
+    }
+}
+
+/// The absolute MDE readouts `(per period per treated unit, cumulative)`, both
+/// anchored to the level of the **most recent** placebo window (the treated
+/// mean over the last `test_len` periods): the closest observed proxy for the
+/// level the planned test will run at. Anchoring to the full-history mean
+/// would understate the MDE on a rising series and overstate it on a falling
+/// one.
+fn mde_readouts(
+    mde_pct: Option<f64>,
+    y: &Mat,
+    treated: &[usize],
+    test_len: usize,
+) -> (Option<f64>, Option<f64>) {
+    let t = y.cols();
+    let level = treated_level(y, treated, t - test_len, t);
+    match mde_pct {
+        Some(m) => (
+            Some(m * level),
+            Some(m * level * (treated.len() * test_len) as f64),
+        ),
+        None => (None, None),
+    }
 }
 
 /// Run the power analysis for one method.
@@ -195,7 +268,7 @@ pub fn power_curve(
         }
     }
     let n_windows = starts.len();
-    let (base_mean, base_sum) = treated_baseline(y, treated);
+    let bases = window_baselines(y, treated, &starts, test_len);
 
     // Historical null: ATT estimates with no injected lift.
     let null_atts: Vec<f64> = par_map_items(starts.clone(), |s| {
@@ -218,28 +291,15 @@ pub fn power_curve(
                 fit_method(&panel, s, method, opts).att
             })
         };
-        let power = atts.iter().filter(|a| a.abs() > crit).count() as f64 / n_windows as f64;
-        // Convert level estimates to % of treated baseline. A ~zero baseline
-        // (e.g. a demeaned or all-zero panel) makes "% of baseline" undefined —
-        // report NaN rather than dividing toward ±inf.
-        let mut est_pct: Vec<f64> = atts.iter().map(|a| pct_of(*a, base_mean)).collect();
-        let mean_pct = est_pct.iter().sum::<f64>() / est_pct.len() as f64;
-        est_pct.sort_by(f64::total_cmp);
-        points.push(PowerPoint {
-            lift_pct: lift,
-            power,
-            est_pct_mean: mean_pct,
-            est_pct_lo: quantile(&est_pct, alpha / 2.0),
-            est_pct_hi: quantile(&est_pct, 1.0 - alpha / 2.0),
-        });
+        // Each window's ATT is read as a % of that window's own level — the
+        // level the lift was injected on — so trends and seasonality don't bias
+        // the % estimate. Undefined (NaN) for a ~zero or sign-changing level.
+        points.push(power_point(lift, &atts, crit, bases.as_deref(), alpha));
     }
 
     // MDE: smallest lift reaching target_power (linear interpolation on the grid).
     let mde_pct = mde_from_points(&points, target_power);
-    let (mde_abs_per_period, mde_cumulative) = match mde_pct {
-        Some(m) => (Some(m * base_mean), Some(m * base_sum * test_len as f64)),
-        None => (None, None),
-    };
+    let (mde_abs_per_period, mde_cumulative) = mde_readouts(mde_pct, y, treated, test_len);
 
     PowerResult {
         method,
@@ -294,7 +354,7 @@ pub fn power_curve_ensemble(
         }
     }
     let n_windows = starts.len();
-    let (base_mean, base_sum) = treated_baseline(y, treated);
+    let bases = window_baselines(y, treated, &starts, test_len);
     let members: Vec<Method> = members.to_vec();
     assert!(!members.is_empty(), "ensemble needs at least one member");
     let k = members.len();
@@ -347,24 +407,11 @@ pub fn power_curve_ensemble(
                 combine(&atts)
             })
         };
-        let power = atts.iter().filter(|a| a.abs() > crit).count() as f64 / n_windows as f64;
-        let mut est_pct: Vec<f64> = atts.iter().map(|a| pct_of(*a, base_mean)).collect();
-        let mean_pct = est_pct.iter().sum::<f64>() / est_pct.len() as f64;
-        est_pct.sort_by(f64::total_cmp);
-        points.push(PowerPoint {
-            lift_pct: lift,
-            power,
-            est_pct_mean: mean_pct,
-            est_pct_lo: quantile(&est_pct, alpha / 2.0),
-            est_pct_hi: quantile(&est_pct, 1.0 - alpha / 2.0),
-        });
+        points.push(power_point(lift, &atts, crit, bases.as_deref(), alpha));
     }
 
     let mde_pct = mde_from_points(&points, target_power);
-    let (mde_abs_per_period, mde_cumulative) = match mde_pct {
-        Some(m) => (Some(m * base_mean), Some(m * base_sum * test_len as f64)),
-        None => (None, None),
-    };
+    let (mde_abs_per_period, mde_cumulative) = mde_readouts(mde_pct, y, treated, test_len);
 
     (
         PowerResult {

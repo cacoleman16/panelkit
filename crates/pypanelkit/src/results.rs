@@ -185,17 +185,24 @@ pub struct PyPowerResult {
     /// Detection rate at each lift.
     #[pyo3(get)]
     pub power: Vec<f64>,
-    /// Mean estimated lift (%) at each true lift.
+    /// Mean estimated lift (fraction) at each true lift; each placebo window's
+    /// ATT is read against that window's own treated level. NaN when the level
+    /// is ~zero or changes sign.
     #[pyo3(get)]
     pub est_mean: Vec<f64>,
+    /// Percentile CI on the estimated lift: `alpha/2` quantile.
     #[pyo3(get)]
     pub est_lo: Vec<f64>,
+    /// Percentile CI on the estimated lift: `1 - alpha/2` quantile.
     #[pyo3(get)]
     pub est_hi: Vec<f64>,
     #[pyo3(get)]
     pub mde_pct: Option<f64>,
+    /// `mde_pct` × the mean treated outcome over the last `test_len` periods
+    /// (per period, per treated market).
     #[pyo3(get)]
     pub mde_abs_per_period: Option<f64>,
+    /// `mde_abs_per_period` × treated markets × `test_len`.
     #[pyo3(get)]
     pub mde_cumulative: Option<f64>,
     #[pyo3(get)]
