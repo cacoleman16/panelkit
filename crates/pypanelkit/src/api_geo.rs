@@ -184,6 +184,7 @@ pub fn geo_power_ensemble(
 #[pyfunction]
 #[pyo3(signature = (y, treated, test_len))]
 pub fn geo_diagnostics(
+    py: Python<'_>,
     y: PyReadonlyArray2<f64>,
     treated: Vec<usize>,
     test_len: usize,
@@ -196,7 +197,7 @@ pub fn geo_diagnostics(
         )));
     }
     let mat = mat_from_numpy(&y);
-    let d = diagnostics(&mat, &treated, test_len);
+    let d = py.detach(move || diagnostics(&mat, &treated, test_len));
     Ok(PyGeoDiagnostics {
         holdout_pct: d.holdout_pct,
         pre_fit_rel: d.pre_fit_rel,

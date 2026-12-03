@@ -138,8 +138,6 @@ print("\nwrote", asset("geo_multicell.png"))
 # inverse-variance weights; `ensemble_members=[...]` picks a different blend.
 # Here we *run* a synthetic test: inject a known +6% lift on the treated markets
 # over the last 8 periods, then recover it.
-import numpy as _np  # noqa: E402
-
 Y_test = design.Y.copy()
 t_start = design.t - 8
 treated_ids = [design.names.index(m) for m in treated]

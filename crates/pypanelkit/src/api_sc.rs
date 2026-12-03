@@ -56,10 +56,16 @@ fn attach_placebo(result: &mut PyScResult, pb: &PlaceboResult, att: f64, level: 
     // null draws of the ATT estimator, in outcome units. The RMSPE ratios are
     // dimensionless test statistics — the right input for the p-value, the
     // wrong one for an SE/CI.
+    //
+    // The interval inverts the placebo test: `att = θ + e` with `e` drawn from
+    // the placebo null, so θ is retained iff `att − θ` lies inside the null's
+    // central `level` range — `[att − q_hi, att − q_lo]`. (Adding the quantiles
+    // instead mirrors the interval, which miscovers whenever the null is skewed,
+    // as it is with few donors or a few volatile ones.)
     let null_ci = percentile_ci(0.0, &pb.placebo_atts, level);
     result.se = Some(null_ci.se);
-    result.ci_lower = Some(att + null_ci.lower);
-    result.ci_upper = Some(att + null_ci.upper);
+    result.ci_lower = Some(att - null_ci.upper);
+    result.ci_upper = Some(att - null_ci.lower);
     result.placebo_atts = Some(pb.placebo_atts.clone());
 }
 
@@ -399,6 +405,7 @@ pub fn bootstrap_mean(
 #[pyo3(signature = (y, treated, treat_time, mode="mspe", n_strata=3, block_len=None, sc_ridge=0.0, aug_lambda=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn fit_cpasc(
+    py: Python<'_>,
     y: PyReadonlyArray2<f64>,
     treated: Vec<usize>,
     treat_time: usize,
@@ -429,17 +436,22 @@ pub fn fit_cpasc(
     if let Some(b) = block_len {
         validate::check_min_count("block_len", b, 1)?;
     }
-    let panel = Panel::block(mat_from_numpy(&y), &treated, treat_time);
-    let cfg = CpascConfig {
-        asc: AscConfig {
-            sc_ridge,
-            aug_lambda,
-            ..AscConfig::default()
-        },
-        mode: pool,
-        block_len,
-    };
-    let fit = fit_cpasc_at(&panel, treat_time, cfg);
+    let mat = mat_from_numpy(&y);
+    // One ASC fit per treated unit plus a null-imposed refit and a block
+    // permutation — release the GIL like every other heavy entry point.
+    let fit = py.detach(move || {
+        let panel = Panel::block(mat, &treated, treat_time);
+        let cfg = CpascConfig {
+            asc: AscConfig {
+                sc_ridge,
+                aug_lambda,
+                ..AscConfig::default()
+            },
+            mode: pool,
+            block_len,
+        };
+        fit_cpasc_at(&panel, treat_time, cfg)
+    });
     Ok(PyCpascResult {
         att: fit.att,
         p_value: fit.p_value,
@@ -458,9 +470,12 @@ pub fn fit_cpasc(
 /// `y3` is a stack of panels `(R, N, T)` — replication `r` is an `N×T` panel
 /// sharing the same `treated`/`treat_time`. Returns an array of `R` ATTs, one
 /// per replication, computed in parallel in Rust with the GIL released.
-/// `method` is "sc", "asc", or "sdid".
+/// `method` is "sc", "asc", "sdid", "fp", or "rsc". Every estimator setting is
+/// threaded through, so a batch reproduces a loop of single fits exactly:
+/// `ridge` is SC/FP/RSC's ridge and ASC's `sc_ridge`; `penalty` is SC's
+/// Abadie–L'Hour penalty; `aug_lambda` is ASC's; `rank`/`energy` are RSC's.
 #[pyfunction]
-#[pyo3(signature = (y3, treated, treat_time, method="sc", ridge=0.0, zeta_scale=1.0, min_weight=0.0, max_weight=1.0))]
+#[pyo3(signature = (y3, treated, treat_time, method="sc", ridge=0.0, zeta_scale=1.0, min_weight=0.0, max_weight=1.0, penalty=0.0, aug_lambda=None, rank=None, energy=0.999))]
 #[allow(clippy::too_many_arguments)]
 pub fn fit_many<'py>(
     py: Python<'py>,
@@ -472,6 +487,10 @@ pub fn fit_many<'py>(
     zeta_scale: f64,
     min_weight: f64,
     max_weight: f64,
+    penalty: f64,
+    aug_lambda: Option<f64>,
+    rank: Option<usize>,
+    energy: f64,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let view = y3.as_array();
     let (r, n, t) = (view.shape()[0], view.shape()[1], view.shape()[2]);
@@ -482,6 +501,16 @@ pub fn fit_many<'py>(
     }
     validate::check_treated(&treated, n)?;
     validate::check_treat_time(treat_time, t)?;
+    validate::check_nonneg("ridge", ridge)?;
+    validate::check_nonneg("zeta_scale", zeta_scale)?;
+    validate::check_nonneg("penalty", penalty)?;
+    if let Some(l) = aug_lambda {
+        validate::check_pos("aug_lambda", l)?;
+    }
+    if let Some(k) = rank {
+        validate::check_min_count("rank", k, 1)?;
+    }
+    validate::check_unit_interval("energy", energy)?;
     let bounds = validate::check_weight_bounds(min_weight, max_weight, n - treated.len())?;
 
     // Build the panels while the GIL is held (we touch the numpy buffer here),
@@ -513,8 +542,8 @@ pub fn fit_many<'py>(
                 treat_time,
                 ScConfig {
                     ridge,
+                    penalty,
                     bounds,
-                    ..ScConfig::default()
                 },
             )),
             "asc" => Ok(asc_att_many(
@@ -522,7 +551,7 @@ pub fn fit_many<'py>(
                 treat_time,
                 AscConfig {
                     sc_ridge: ridge,
-                    aug_lambda: None,
+                    aug_lambda,
                     bounds,
                 },
             )),
@@ -532,7 +561,15 @@ pub fn fit_many<'py>(
                 SdidConfig { zeta_scale, bounds },
             )),
             "fp" => Ok(fp_att_many(panels, treat_time, FpConfig { ridge, bounds })),
-            "rsc" => Ok(rsc_att_many(panels, treat_time, RscConfig::default())),
+            "rsc" => Ok(rsc_att_many(
+                panels,
+                treat_time,
+                RscConfig {
+                    rank,
+                    energy,
+                    ridge,
+                },
+            )),
             other => Err(format!(
                 "unknown method '{other}' (expected sc/asc/sdid/fp/rsc)"
             )),

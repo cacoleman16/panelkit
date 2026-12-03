@@ -80,8 +80,6 @@ def test_anticipation_kwarg():
 
 def test_event_study_plot_smoke(tmp_path):
     pytest.importorskip("matplotlib")
-    import matplotlib
-    matplotlib.use("Agg")
     y, ts = _staggered()
     res = CallawaySantAnna(inference="bootstrap").fit(y, ts)
     out = tmp_path / "event.png"
