@@ -15,6 +15,8 @@ pub struct Qr {
     /// the tail (`v[1..]`) of reflector `j`, whose leading component is 1.
     packed: Mat,
     betas: Vec<f64>,
+    /// ‖A[:, j]‖ — the scale each pivot `R[j, j]` is judged against.
+    col_norms: Vec<f64>,
     m: usize,
     n: usize,
 }
@@ -32,6 +34,7 @@ impl Qr {
         }
         let mut packed = a.clone();
         let mut betas = vec![0.0; n];
+        let col_norms: Vec<f64> = (0..n).map(|j| crate::ops::norms::nrm2(a.col(j))).collect();
 
         for j in 0..n {
             // Reflector from the column tail packed[j.., j].
@@ -63,6 +66,7 @@ impl Qr {
         Ok(Qr {
             packed,
             betas,
+            col_norms,
             m,
             n,
         })
@@ -70,7 +74,7 @@ impl Qr {
 
     /// Apply `Qᵀ` to a vector `b` of length `m` in place.
     fn apply_qt(&self, b: &mut [f64]) {
-        debug_assert_eq!(b.len(), self.m);
+        assert_eq!(b.len(), self.m, "Qr: right-hand side length != rows");
         for j in 0..self.n {
             let beta = self.betas[j];
             if beta == 0.0 {
@@ -93,21 +97,14 @@ impl Qr {
 
     /// Back-substitute `R x = rhs[0..n]`, returning `x` (length `n`).
     ///
-    /// Householder QR does not rank-reveal, so a rank-deficient design can leave a
-    /// (near-)zero pivot on the diagonal. Rather than emit `inf`/`NaN` (which would
-    /// silently poison downstream OLS coefficients), we zero that component — a
-    /// minimum-norm-style choice — using a relative pivot threshold.
+    /// A (near-)zero pivot is zeroed rather than divided by, so a degenerate
+    /// design yields finite coefficients instead of `inf`/`NaN`. Each pivot is
+    /// judged against its own column's norm, so columns in very different units
+    /// are never mistaken for rank deficiency. This is only a guard: the
+    /// unpivoted factorization cannot give a least-squares solution for a
+    /// rank-deficient design — use [`crate::solve::ols`] for those.
     fn back_solve(&self, rhs: &[f64]) -> Vec<f64> {
         let n = self.n;
-        let mut max_diag = 0.0_f64;
-        for i in 0..n {
-            max_diag = max_diag.max(self.packed.get(i, i).abs());
-        }
-        // Strictly *relative* threshold. (An absolute floor like
-        // `max_diag.max(1.0)` would zero every coefficient of any
-        // well-conditioned system whose scale happens to be below ~1e-12 —
-        // rank is a property of conditioning, not of units.)
-        let eps = 1e-12 * max_diag;
         let mut x = vec![0.0; n];
         for i in (0..n).rev() {
             let mut s = rhs[i];
@@ -115,12 +112,20 @@ impl Qr {
                 s -= self.packed.get(i, k) * x[k];
             }
             let rii = self.packed.get(i, i);
-            x[i] = if rii.abs() > eps { s / rii } else { 0.0 };
+            x[i] = if rii.abs() > 1e-12 * self.col_norms[i] {
+                s / rii
+            } else {
+                0.0
+            };
         }
         x
     }
 
     /// Least-squares solve `min_x ‖A x − b‖₂`, returning `x` (length `n`).
+    ///
+    /// Assumes `A` has full column rank; for designs that may not, use
+    /// [`crate::solve::ols`], which aliases dependent columns. Panics if
+    /// `b.len()` differs from the number of rows.
     pub fn solve_lstsq(&self, b: &[f64]) -> Vec<f64> {
         let mut qtb = b.to_vec();
         self.apply_qt(&mut qtb);

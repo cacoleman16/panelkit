@@ -581,3 +581,26 @@ fn cs_anticipation_shifts_the_base_period() {
     }
     assert!((cs1.overall_att - tau).abs() < 1e-10);
 }
+
+#[test]
+fn unidentified_designs_report_nan_not_zero() {
+    use panelkit_estimators::did::{ControlGroup, bacon_decompose, fit_callaway_with, fit_twfe};
+    // Every unit adopts at period 3; no never-treated units.
+    let (n, t) = (6, 8);
+    let mut y = Mat::zeros(n, t);
+    for i in 0..n {
+        for p in 0..t {
+            y.set(
+                i,
+                p,
+                i as f64 + 0.3 * p as f64 + if p >= 3 { 10.0 } else { 0.0 },
+            );
+        }
+    }
+    let panel = Panel::new(y, vec![Some(3); n]);
+    let tw = fit_twfe(&panel);
+    assert!(tw.att.is_nan() && tw.se.is_nan());
+    let cs = fit_callaway_with(&panel, ControlGroup::NotYetTreated);
+    assert!(cs.overall_att.is_nan() && cs.overall_se.is_nan());
+    assert!(bacon_decompose(&panel).twfe.is_nan());
+}

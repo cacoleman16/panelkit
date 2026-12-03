@@ -502,3 +502,14 @@ def test_evaluate_is_identical_for_any_thread_count():
     assert serial.p_value == threaded.p_value
     with pytest.raises(ValueError, match="n_jobs"):
         d.evaluate(["M00"], treat_start=50, n_jobs=0)
+
+
+def test_power_with_too_few_windows_is_honest():
+    """5 windows cannot support a 10%-level test (the smallest attainable
+    p-value is 1/6): nothing is detectable, and the report says why."""
+    Y, names = geo_panel()
+    rep = GeoDesign(Y, names=names).power(["M00"], test_len=6, lifts=[0.0, 0.1, 0.3],
+                                          lookback=5, methods=["SC"], alpha=0.1)
+    assert rep.best.n_windows == 5
+    assert rep.best.power == [0.0, 0.0, 0.0] and rep.mde_pct is None
+    assert "needs at least 9" in rep.summary()

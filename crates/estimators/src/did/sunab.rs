@@ -22,8 +22,8 @@ use crate::fe::within::two_way_within;
 use crate::panel::Panel;
 use panelkit_linalg::Mat;
 use panelkit_linalg::factor::cholesky::Cholesky;
-use panelkit_linalg::factor::qr::Qr;
 use panelkit_linalg::ops::matmul::{matvec, syrk_ata};
+use panelkit_linalg::solve::ols;
 
 /// Sun–Abraham result.
 #[derive(Clone, Debug)]
@@ -112,9 +112,8 @@ pub fn fit(panel: &Panel) -> SaResult {
     let yt = two_way_within(panel.y());
     let target: Vec<f64> = yt.as_slice().to_vec();
 
-    // OLS via QR.
-    let qr = Qr::new(&x).expect("SA design QR");
-    let delta = qr.solve_lstsq(&target);
+    // OLS via QR (aliasing any term the two-way demeaning made redundant).
+    let delta = ols(&x, &target).expect("SA design: rows >= terms, target length = rows");
 
     // Residuals.
     let fitted = matvec(&x, &delta);

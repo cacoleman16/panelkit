@@ -21,6 +21,7 @@ report with professional graphs — the planning layer in front of a geo test.
 from __future__ import annotations
 
 import functools
+import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Sequence
@@ -221,10 +222,20 @@ class _PowerReport:
         lines.append(f"   • Improvement over naive DiD     : {100*d.improvement_vs_naive:.0f}% lower pre-period error")
         lines.append(f"   • Seasonality strength           : {d.seasonality_strength:.2f}")
         lines.append(f"   • Pre-period stability           : {d.stability_score:.2f}")
-        if d.warnings:
+        warnings = list(d.warnings)
+        n_win = self.best.n_windows
+        need = math.ceil(1.0 / self.alpha - 1.0 - 1e-9)
+        if n_win < need:
+            warnings.insert(0, (
+                f"Only {n_win} historical test windows: a test at alpha={self.alpha:g} "
+                f"needs at least {need} to control false positives, so nothing is "
+                "detectable. Use more history, a larger lookback, a shorter test, or "
+                "a larger alpha."
+            ))
+        if warnings:
             lines.append("")
             lines.append("⚠ Warnings:")
-            for w in d.warnings:
+            for w in warnings:
                 lines.append(f"   • {w}")
         lines.append("")
         lines.append(_verdict(d.confidence, self.mde_pct))

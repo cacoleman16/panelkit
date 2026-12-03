@@ -195,3 +195,12 @@ fn multiplier_event_bands_are_uniform_and_deterministic() {
     assert_eq!(crit, crit2);
     assert_eq!(bands, bands2);
 }
+
+#[test]
+fn ci_helpers_tolerate_nan_and_empty_input() {
+    use panelkit_inference::{multiplier_bootstrap, percentile_ci};
+    let ci = percentile_ci(0.0, &[1.0, f64::NAN, 2.0], 0.9);
+    assert!(ci.lower.is_finite()); // NaN sorts last; lower tail is still real
+    let (ci, draws) = multiplier_bootstrap(&[], 3.0, 100, 0, 0.9);
+    assert!(draws.is_empty() && ci.lower == 3.0 && ci.upper == 3.0);
+}

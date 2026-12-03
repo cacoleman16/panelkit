@@ -35,6 +35,10 @@ pub fn multiplier_bootstrap(
     level: f64,
 ) -> (ConfidenceInterval, Vec<f64>) {
     let n = influence.len();
+    if n == 0 {
+        // No influence contributions: nothing to resample (avoids 0/0 draws).
+        return (percentile_ci(point, &[point], level), Vec::new());
+    }
     let draws = par_map(n_reps, seed, |_, rng| {
         let mut acc = 0.0;
         for &ifi in influence {

@@ -84,7 +84,8 @@ pub fn fit_twfe_py(
     if panel.never_treated_units().is_empty() && treated_cohorts.len() == 1 {
         return Err(PyValueError::new_err(
             "TWFE: every unit adopts at the same period and there are no control units, so \
-             the unit and time fixed effects absorb the treatment indicator entirely.",
+             the unit and time fixed effects absorb the treatment indicator entirely: the \
+             effect is not identified.",
         ));
     }
     let fit = py.detach(move || fit_twfe(&panel));
@@ -169,6 +170,15 @@ pub fn fit_callaway_py(
     }
     let result = py.detach(move || {
         let cs = fit_callaway_with_anticipation(&panel, cg, anticipation);
+        if cs.overall_att.is_nan() {
+            return Err(PyValueError::new_err(
+                "Callaway-Sant'Anna: no post-treatment (g, t) cell has a valid comparison \
+                 group, so no treatment effect is identified. With control='notyet' this \
+                 happens when every unit adopts at the same period (nobody is left \
+                 untreated to compare against); add never-treated units or units that \
+                 adopt later.",
+            ));
+        }
         let (event_lo, event_hi, band_crit) = if bands && !cs.event_study.is_empty() {
             let ifs: Vec<Vec<f64>> = cs.event_study.iter().map(|e| e.influence.clone()).collect();
             let atts: Vec<f64> = cs.event_study.iter().map(|e| e.att).collect();
@@ -182,7 +192,7 @@ pub fn fit_callaway_py(
         } else {
             (Vec::new(), Vec::new(), None)
         };
-        PyDidResult {
+        Ok(PyDidResult {
             att: cs.overall_att,
             se: cs.overall_se,
             event_time: cs.event_study.iter().map(|e| e.key).collect(),
@@ -196,8 +206,8 @@ pub fn fit_callaway_py(
             group_se: cs.group_study.iter().map(|e| e.se).collect(),
             overall_group_att: Some(cs.overall_group_att),
             overall_group_se: Some(cs.overall_group_se),
-        }
-    });
+        })
+    })?;
     Ok(result)
 }
 
@@ -251,6 +261,13 @@ pub fn bacon_decompose_py(
         ));
     }
     let b = py.detach(move || bacon_decompose(&panel));
+    if b.components.is_empty() {
+        return Err(PyValueError::new_err(
+            "Goodman-Bacon: there is no 2x2 comparison to decompose. A single adoption \
+             cohort with no never-treated units leaves the TWFE coefficient unidentified \
+             (the unit and time fixed effects absorb the treatment indicator).",
+        ));
+    }
     let components = b
         .components
         .iter()
