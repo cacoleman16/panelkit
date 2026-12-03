@@ -9,7 +9,7 @@ and ``.inference_distribution``.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -182,6 +182,20 @@ def _attach_bootstrap(result, inference, level, block_len, n_reps, seed):
     return result
 
 
+def _fit_many(panels, treated, treat_time, method: str, **settings) -> np.ndarray:
+    """Shared body of every ``fit_many``: validate, then hand the whole stack to
+    Rust, which fits the replications in parallel with the GIL released.
+    ``settings`` must carry *every* setting the estimator's ``.fit`` uses, so a
+    batch reproduces a loop of single fits exactly."""
+    stack = _as_stack(panels)
+    treated = _as_index_list("treated", treated)
+    treat_time = _as_period("treat_time", treat_time)
+    _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
+    return np.asarray(
+        _panelkit.fit_many(stack, treated, treat_time, method, **settings), dtype=float
+    )
+
+
 def _check_weight_bounds(min_weight: float, max_weight: float):
     """Per-donor weight box: ``min_weight <= w_j <= max_weight`` on top of the
     simplex. The donor-count feasibility check (``J·min <= 1 <= J·max``) happens
@@ -297,14 +311,9 @@ class SyntheticControl:
     def fit_many(self, panels, treated: Sequence[int], treat_time: int) -> np.ndarray:
         """Fit across a stack of panels in parallel (for Monte-Carlo / power /
         robustness runs). ``panels`` is ``(R, N, T)``; returns ``R`` ATTs."""
-        stack = _as_stack(panels)
-        treated = _as_index_list("treated", treated)
-        treat_time = _as_period("treat_time", treat_time)
-        _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
-        return np.asarray(
-            _panelkit.fit_many(stack, treated, treat_time, "sc", self.ridge, 1.0,
-                               self.min_weight, self.max_weight),
-            dtype=float,
+        return _fit_many(
+            panels, treated, treat_time, "sc", ridge=self.ridge, penalty=self.penalty,
+            min_weight=self.min_weight, max_weight=self.max_weight,
         )
 
 
@@ -361,14 +370,9 @@ class AugmentedSC:
 
     def fit_many(self, panels, treated: Sequence[int], treat_time: int) -> np.ndarray:
         """Fit across a stack of panels ``(R, N, T)`` in parallel; returns R ATTs."""
-        stack = _as_stack(panels)
-        treated = _as_index_list("treated", treated)
-        treat_time = _as_period("treat_time", treat_time)
-        _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
-        return np.asarray(
-            _panelkit.fit_many(stack, treated, treat_time, "asc", self.sc_ridge, 1.0,
-                               self.min_weight, self.max_weight),
-            dtype=float,
+        return _fit_many(
+            panels, treated, treat_time, "asc", ridge=self.sc_ridge,
+            aug_lambda=self.aug_lambda, min_weight=self.min_weight, max_weight=self.max_weight,
         )
 
 
@@ -430,14 +434,9 @@ class SyntheticDiD:
 
     def fit_many(self, panels, treated: Sequence[int], treat_time: int) -> np.ndarray:
         """Fit across a stack of panels ``(R, N, T)`` in parallel; returns R ATTs."""
-        stack = _as_stack(panels)
-        treated = _as_index_list("treated", treated)
-        treat_time = _as_period("treat_time", treat_time)
-        _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
-        return np.asarray(
-            _panelkit.fit_many(stack, treated, treat_time, "sdid", 0.0, self.zeta_scale,
-                               self.min_weight, self.max_weight),
-            dtype=float,
+        return _fit_many(
+            panels, treated, treat_time, "sdid", zeta_scale=self.zeta_scale,
+            min_weight=self.min_weight, max_weight=self.max_weight,
         )
 
 
@@ -503,14 +502,9 @@ class DemeanedSC:
 
     def fit_many(self, panels, treated: Sequence[int], treat_time: int) -> np.ndarray:
         """Fit across a stack of panels ``(R, N, T)`` in parallel; returns R ATTs."""
-        stack = _as_stack(panels)
-        treated = _as_index_list("treated", treated)
-        treat_time = _as_period("treat_time", treat_time)
-        _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
-        return np.asarray(
-            _panelkit.fit_many(stack, treated, treat_time, "fp", self.ridge, 1.0,
-                               self.min_weight, self.max_weight),
-            dtype=float,
+        return _fit_many(
+            panels, treated, treat_time, "fp", ridge=self.ridge,
+            min_weight=self.min_weight, max_weight=self.max_weight,
         )
 
 
@@ -577,13 +571,9 @@ class RobustSC:
 
     def fit_many(self, panels, treated: Sequence[int], treat_time: int) -> np.ndarray:
         """Fit across a stack of panels ``(R, N, T)`` in parallel; returns R ATTs."""
-        stack = _as_stack(panels)
-        treated = _as_index_list("treated", treated)
-        treat_time = _as_period("treat_time", treat_time)
-        _validate_block(np.zeros(stack.shape[1:]), treated, treat_time)
-        return np.asarray(
-            _panelkit.fit_many(stack, treated, treat_time, "rsc"),
-            dtype=float,
+        return _fit_many(
+            panels, treated, treat_time, "rsc", ridge=self.ridge, rank=self.rank,
+            energy=self.energy,
         )
 
 
@@ -684,7 +674,9 @@ class _CPASCResult:
             f"# treated units : {len(self.unit_ids)}",
             "per-unit (id: att, weight, mspe):",
         ]
-        for i, a, w, m in zip(self.unit_ids, self.unit_att, self.unit_weight, self.unit_mspe):
+        for i, a, w, m in zip(
+            self.unit_ids, self.unit_att, self.unit_weight, self.unit_mspe, strict=True
+        ):
             lines.append(f"  {int(i):>3d}: att={a:8.4f}  w={w:6.4f}  mspe={m:.4g}")
         return "\n".join(lines)
 
@@ -818,12 +810,12 @@ class _DiDResult:
             )
         if len(self.group_cohort):
             lines.append("per-cohort:")
-            for g, a, s in zip(self.group_cohort, self.group_att, self.group_se):
+            for g, a, s in zip(self.group_cohort, self.group_att, self.group_se, strict=True):
                 lines.append(f"  g={g:>3d}: {a:>9.4f}  (se {s:.4f})")
         if len(self.event_time):
             bands = self.event_bands
             lines.append("event study:" + ("  [with simultaneous bands]" if bands else ""))
-            for i, (e, a, s) in enumerate(zip(self.event_time, self.event_att, self.event_se)):
+            for i, (e, a, s) in enumerate(zip(self.event_time, self.event_att, self.event_se, strict=True)):
                 extra = f"  band [{bands[0][i]:.4f}, {bands[1][i]:.4f}]" if bands else ""
                 lines.append(f"  e={e:>3d}: {a:>9.4f}  (se {s:.4f}){extra}")
         return "\n".join(lines)
@@ -834,20 +826,20 @@ class _DiDResult:
         line, and the treatment onset marked at e = -0.5. Returns the
         matplotlib figure; saves to ``path`` when given."""
         try:
-            import matplotlib
-            if path is not None:
-                matplotlib.use("Agg", force=False)
-            import matplotlib.pyplot as plt
+            # Object-oriented API only: no pyplot, so the caller's backend,
+            # rcParams and figure registry are left untouched.
+            from matplotlib.figure import Figure
         except ImportError as exc:  # pragma: no cover
             raise ImportError(
-                "plotting needs matplotlib (`pip install matplotlib`)"
+                "plotting needs matplotlib — install it with `pip install panelkit[plot]`"
             ) from exc
         e = self.event_time
         if not len(e):
             raise ValueError("no event-study path to plot (TWFE has none)")
         a = self.event_att
         s = self.event_se
-        fig, ax = plt.subplots(figsize=(8.0, 4.5))
+        fig = Figure(figsize=(8.0, 4.5))
+        ax = fig.subplots()
         bands = self.event_bands
         if bands is not None:
             ax.fill_between(e, bands[0], bands[1], alpha=0.18, color="#1f77b4",
@@ -863,7 +855,6 @@ class _DiDResult:
         fig.tight_layout()
         if path is not None:
             fig.savefig(path, dpi=150)
-            plt.close(fig)
         return fig
 
     def __repr__(self) -> str:

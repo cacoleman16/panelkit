@@ -66,3 +66,30 @@ def test_sdid_jackknife_tight_on_noiseless_additive_panel():
     res = SyntheticDiD(inference="jackknife").fit(y, [0, 1], t0)
     assert res.att == pytest.approx(2.0, abs=1e-8)
     assert res.se == pytest.approx(0.0, abs=1e-8)
+
+
+def _skewed_null_panel(seed=11, n=30, t=40, t0=30):
+    """Donors share a factor; a handful of them get a large *positive* post-period
+    shock, so the placebo-ATT null has a long right tail."""
+    rng = np.random.default_rng(seed)
+    f = np.cumsum(rng.normal(0.0, 1.0, t))
+    load = rng.uniform(0.5, 1.5, size=(n, 1))
+    y = 100.0 + load * f + rng.normal(0.0, 0.3, size=(n, t))
+    y[1:6, t0:] += np.linspace(8.0, 20.0, 5)[:, None]   # 5 shocked donors
+    return y, t0
+
+
+@pytest.mark.parametrize("cls", [AugmentedSC, SyntheticDiD])
+def test_placebo_ci_inverts_the_test(cls):
+    """θ is in the CI iff ``att − θ`` is inside the placebo null's central
+    ``level`` range, i.e. ``[att − q_hi, att − q_lo]``. The old interval
+    ``[att + q_lo, att + q_hi]`` is the mirror image and miscovers whenever the
+    null is skewed."""
+    y, t0 = _skewed_null_panel()
+    res = cls(inference="placebo", level=0.9).fit(y, [0], t0)
+    null = res.placebo_atts
+    q_lo, q_hi = np.quantile(null, [0.05, 0.95])
+    assert q_hi + q_lo > 1.0, "fixture must produce a right-skewed null"
+    lo, hi = res.ci
+    assert lo == pytest.approx(res.att - q_hi, abs=1e-9)
+    assert hi == pytest.approx(res.att - q_lo, abs=1e-9)

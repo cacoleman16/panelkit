@@ -1,10 +1,6 @@
 //! Python bindings for panelkit. This crate is the *only* place that depends on
 //! `pyo3`/`numpy`; the numerical core and estimators stay Python-agnostic.
 
-// The #[pyfunction] macro can emit an identity `.into()` on the returned
-// PyResult; that's outside our control, so silence it crate-wide.
-#![allow(clippy::useless_conversion)]
-
 use pyo3::prelude::*;
 
 mod api_did;
@@ -21,7 +17,13 @@ fn version() -> &'static str {
 }
 
 /// The compiled extension module `panelkit._panelkit`.
-#[pymodule]
+///
+/// `gil_used = false` declares the module safe for free-threaded CPython
+/// (3.14t+), so importing it does not re-enable the GIL. That holds because
+/// every result class is a `frozen` (immutable) pyclass, the numerical core has
+/// no global mutable state, and each entry point copies its input array before
+/// detaching from the interpreter.
+#[pymodule(gil_used = false)]
 fn _panelkit(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(api_sc::fit_sc, m)?)?;

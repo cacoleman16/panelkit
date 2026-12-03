@@ -103,3 +103,38 @@ def test_bacon_has_forbidden_weight():
     assert bacon.forbidden_weight > 0.0
     kinds = {c.kind for c in bacon.components}
     assert "later_vs_earlier_forbidden" in kinds
+
+
+def test_unidentified_staggered_designs_raise_instead_of_reporting_zero():
+    """Every unit adopts at period 3 and nobody is left to compare against:
+    the effect is not identified. TWFE already refused; C&S (not-yet-treated)
+    and Goodman-Bacon used to report a confident att = 0 ± 0."""
+    from panelkit import TWFE, CallawaySantAnna, GoodmanBacon
+
+    rng = np.random.default_rng(0)
+    y = rng.normal(size=(8, 10)).cumsum(axis=1)
+    y[:, 3:] += 10.0
+    starts = [3] * 8
+    for est in (TWFE(), CallawaySantAnna(control_group="notyet"), GoodmanBacon()):
+        with pytest.raises(ValueError, match="identif"):
+            est.fit(y, starts)
+
+
+def test_cs_covariate_adjustment_is_invariant_to_covariate_units():
+    """Rescaling a covariate (GDP in dollars vs trillions) must not change the
+    regression-adjusted ATT. A scale-dependent rank threshold in the QR solve
+    used to zero the large-unit covariate's coefficient."""
+    from panelkit import CallawaySantAnna
+
+    rng = np.random.default_rng(3)
+    n, t = 60, 8
+    gdp_t = rng.uniform(5.0, 15.0, n)                 # trillions
+    share = rng.uniform(0.2, 0.8, n)
+    starts = np.where(np.arange(n) < 30, 4, -1)
+    y = (rng.normal(size=(n, t)) * 0.3 + np.arange(t) * (0.2 + 0.05 * gdp_t[:, None])
+         + 3.0 * share[:, None] * np.arange(t))
+    y[starts == 4, 4:] += 1.0
+    cs = CallawaySantAnna()
+    a_trn = cs.fit(y, starts, covariates=np.c_[gdp_t, share]).att
+    a_usd = cs.fit(y, starts, covariates=np.c_[gdp_t * 1e12, share]).att
+    assert a_usd == pytest.approx(a_trn, rel=1e-6)

@@ -6,15 +6,15 @@ import numpy as np
 import pytest
 
 from panelkit import (
-    _panelkit,
+    CPASC,
+    MCNNM,
     AugmentedSC,
     CallawaySantAnna,
-    CPASC,
     GoodmanBacon,
-    MCNNM,
     SunAbraham,
     SyntheticControl,
     SyntheticDiD,
+    _panelkit,
 )
 from panelkit.design import GeoDesign
 
@@ -156,7 +156,7 @@ def test_fit_many_validates():
         _panelkit.fit_many(stack, [50], 10, "sc", 0.0, 1.0)
     bad = stack.copy()
     bad[1, 2, 3] = np.nan
-    with pytest.raises(ValueError, match="NaN|non-finite"):
+    with pytest.raises(ValueError, match=r"NaN|non-finite"):
         SyntheticControl().fit_many(bad, [0], 10)
 
 

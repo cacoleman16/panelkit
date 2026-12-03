@@ -31,10 +31,10 @@
 //!   total dollar lift, rather than the equal-weighted average effect.
 
 use crate::panel::Panel;
-use crate::sc::augmented::{fit_series as asc_fit_series, AscConfig};
-use panelkit_linalg::ops::matmul::matvec;
-use panelkit_linalg::opt::simplex::sc_weights;
+use crate::sc::augmented::{AscConfig, fit_series as asc_fit_series};
 use panelkit_linalg::Mat;
+use panelkit_linalg::ops::matmul::matvec;
+use panelkit_linalg::opt::simplex::sc_weights_bounded;
 
 /// Pooling target for the CP-ASC family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,7 +188,8 @@ pub fn fit_at(panel: &Panel, t0: usize, cfg: CpascConfig) -> CpascFit {
     let mut null_units: Vec<UnitFit> = Vec::with_capacity(treated.len());
     for &u in &treated {
         let y_full: Vec<f64> = (0..t).map(|p| panel.outcome(u, p)).collect();
-        let w = sc_weights(&z_full, &y_full, cfg.asc.sc_ridge).w;
+        // Same (possibly bounded) weight problem as the per-unit ASC fits.
+        let w = sc_weights_bounded(&z_full, &y_full, cfg.asc.sc_ridge, cfg.asc.bounds).w;
         let fit_full = matvec(&z_full, &w);
         let residual: Vec<f64> = y_full
             .iter()
@@ -231,13 +232,36 @@ fn median(xs: &[f64]) -> f64 {
         return 0.0;
     }
     let mut v = xs.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v.sort_by(f64::total_cmp);
     let n = v.len();
     if n % 2 == 1 {
         v[n / 2]
     } else {
         0.5 * (v[n / 2 - 1] + v[n / 2])
     }
+}
+
+/// Empirical-Bayes inverse-MSPE pooling weights `∝ 1/(mspe_i + median)`,
+/// normalized to sum to 1.
+///
+/// Evaluated as `1/(mspe_i/median + 1)`, which is the same up to the common
+/// factor but bounded in `(0, 1]`, so it cannot overflow however small the MSPEs
+/// are. (Flooring the median at `f64::MIN_POSITIVE` instead made four or more
+/// perfectly fitting units sum to `inf` and every weight collapse to 0.) When
+/// the median itself is 0, the `median → 0` limit splits the weight equally
+/// among the units that fit perfectly.
+fn inv_mspe_weights(mspes: &[f64]) -> Vec<f64> {
+    let med = median(mspes);
+    let raw: Vec<f64> = if med > 0.0 {
+        mspes.iter().map(|&m| 1.0 / (m / med + 1.0)).collect()
+    } else {
+        mspes
+            .iter()
+            .map(|&m| if m <= 0.0 { 1.0 } else { 0.0 })
+            .collect()
+    };
+    let total: f64 = raw.iter().sum();
+    raw.into_iter().map(|r| r / total).collect()
 }
 
 /// Assign per-unit pooling weights according to the mode (weights sum to 1).
@@ -249,11 +273,8 @@ fn assign_weights(units: &mut [UnitFit], mode: PoolMode) {
     match mode {
         PoolMode::Mspe => {
             let mspes: Vec<f64> = units.iter().map(|u| u.mspe).collect();
-            let med = median(&mspes).max(f64::MIN_POSITIVE);
-            let raw: Vec<f64> = units.iter().map(|u| 1.0 / (u.mspe + med)).collect();
-            let total: f64 = raw.iter().sum();
-            for (u, r) in units.iter_mut().zip(raw) {
-                u.weight = r / total;
+            for (u, w) in units.iter_mut().zip(inv_mspe_weights(&mspes)) {
+                u.weight = w;
             }
         }
         PoolMode::Cumulative => {
@@ -273,7 +294,7 @@ fn assign_weights(units: &mut [UnitFit], mode: PoolMode) {
             let n_strata = n_strata.max(1).min(n);
             // Order units by size (log baseline). Sort indices by baseline.
             let mut order: Vec<usize> = (0..n).collect();
-            order.sort_by(|&a, &b| units[a].baseline.partial_cmp(&units[b].baseline).unwrap());
+            order.sort_by(|&a, &b| units[a].baseline.total_cmp(&units[b].baseline));
             // Assign each unit to a stratum by rank.
             let mut stratum_of = vec![0usize; n];
             for (rank, &idx) in order.iter().enumerate() {
@@ -287,15 +308,9 @@ fn assign_weights(units: &mut [UnitFit], mode: PoolMode) {
                     continue;
                 }
                 let mspes: Vec<f64> = members.iter().map(|&i| units[i].mspe).collect();
-                let med = median(&mspes).max(f64::MIN_POSITIVE);
-                let raw: Vec<f64> = members
-                    .iter()
-                    .map(|&i| 1.0 / (units[i].mspe + med))
-                    .collect();
-                let total: f64 = raw.iter().sum();
                 let stratum_share = members.len() as f64 / n as f64;
-                for (&i, r) in members.iter().zip(raw) {
-                    units[i].weight = stratum_share * r / total;
+                for (&i, w) in members.iter().zip(inv_mspe_weights(&mspes)) {
+                    units[i].weight = stratum_share * w;
                 }
             }
         }

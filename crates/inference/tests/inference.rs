@@ -122,11 +122,11 @@ fn placebo_atts_are_outcome_scale_nulls() {
     // statistics → p-value) and the placebo ATTs (outcome units → SE/CI).
     // Scaling the panel by c must scale the ATTs by c and leave the ratios
     // and p-value unchanged.
-    use panelkit_estimators::sc::synthetic::ScConfig;
     use panelkit_estimators::Panel;
+    use panelkit_estimators::sc::synthetic::ScConfig;
     use panelkit_inference::sc_placebo;
-    use panelkit_linalg::rng::Xoshiro256pp;
     use panelkit_linalg::Mat;
+    use panelkit_linalg::rng::Xoshiro256pp;
 
     let (n, t, t0) = (10, 24, 18);
     let mut rng = Xoshiro256pp::seed_from_u64(99);
@@ -194,4 +194,13 @@ fn multiplier_event_bands_are_uniform_and_deterministic() {
     let (bands2, crit2) = multiplier_event_bands(&ifs, &atts, &ses, 999, 0, 0.95);
     assert_eq!(crit, crit2);
     assert_eq!(bands, bands2);
+}
+
+#[test]
+fn ci_helpers_tolerate_nan_and_empty_input() {
+    use panelkit_inference::{multiplier_bootstrap, percentile_ci};
+    let ci = percentile_ci(0.0, &[1.0, f64::NAN, 2.0], 0.9);
+    assert!(ci.lower.is_finite()); // NaN sorts last; lower tail is still real
+    let (ci, draws) = multiplier_bootstrap(&[], 3.0, 100, 0, 0.9);
+    assert!(draws.is_empty() && ci.lower == 3.0 && ci.upper == 3.0);
 }

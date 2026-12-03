@@ -10,7 +10,30 @@ The single source of truth for the version is `Cargo.toml [workspace.package]`
 
 ## [Unreleased]
 
+A correctness and modernization pass. Several fixes change reported numbers:
+the bugs they fix made results wrong without any error being raised.
+
 ### Fixed
+- **Placebo confidence intervals were mirrored.** SC/ASC/SDID/FP/RSC placebo CIs and
+  `GeoDesign.evaluate()` bands used `att + null quantiles` instead of the
+  test-inversion interval `[att − q_hi, att − q_lo]`. Under a skewed placebo
+  distribution the interval sat on the wrong side.
+- **`fit_many` silently dropped estimator settings.** `penalty`, `aug_lambda`,
+  `rank`/`energy` and the ASC ridge were ignored, so batch results differed
+  from single fits (by up to 1.2 ATT units in tests). Every `*.fit_many` now
+  forwards the full configuration.
+- **Least squares zeroed real coefficients when covariates were on very
+  different scales.** `ols` is now an aliasing Householder solve with
+  per-column relative tolerances (R `lm` semantics). This affects Sun–Abraham,
+  Callaway–Sant'Anna with covariates, and RobustSC. C&S estimates no longer
+  depend on covariate units.
+- **Unidentified DiD designs reported an effect of `0.0`.** TWFE,
+  Callaway–Sant'Anna and Goodman-Bacon now raise a `ValueError` saying the
+  effect is not identified.
+- **Geo power could exceed `alpha` under the null** (0.2 at α = 0.1 with 5
+  windows). Detection now uses the conformal critical value, and
+  `PowerReport.summary()` warns when there are too few historical windows for
+  the requested α.
 - **Geo power: % estimates and absolute MDEs now use the right baseline.**
   Every placebo window's ATT was read as a % of one full-history treated mean,
   while the lift was injected on each window's own level. On a trending or
@@ -25,6 +48,46 @@ The single source of truth for the version is `Cargo.toml [workspace.package]`
   windows (e.g. a demeaned panel), the % readouts are NaN, as they already were
   for an all-zero panel. Applies to `power_curve`, `power_curve_ensemble` and
   `GeoDesign.power()` / `multi_cell()` reports.
+- **CP-ASC**: inverse-MSPE pooling no longer overflows to NaN weights when a
+  donor fits the pre-period perfectly, and the null refit respects
+  `min_weight`/`max_weight`.
+- **Randomized SVD** re-orthonormalizes between power iterations; plain powering
+  lost the smaller singular values to rounding.
+- **MC-NNM** refits masked the treated block from period 0 instead of `t0`.
+- Plotting no longer switches the global matplotlib backend or permanently
+  rewrites `rcParams`. Figures are built with the object-oriented `Figure` API
+  (never registered with pyplot) inside a scoped `rc_context`.
+- `GeoDesign.evaluate()` validates ensemble `weights` before running any fits.
+- `GeoDesign.multi_cell()` raised `TypeError` instead of the intended
+  `ValueError` when markets had default integer names.
+- NaN-safe sorting in CI helpers; the multiplier bootstrap and
+  `Cholesky::new_ridge` reject degenerate input instead of panicking.
+
+### Added
+- **Free-threaded Python**: the extension declares `gil_used = false`, every
+  binding releases the interpreter while computing, and CI tests CPython 3.14t
+  and builds `cp314t` wheels.
+- `GeoDesign.evaluate(n_jobs=...)` runs the placebo refits in parallel threads.
+  Results are identical for any `n_jobs`.
+- Complete type stubs (`fit_fp`, `fit_rsc`, all weight-bound and config
+  parameters; frozen, `@final` result classes), checked against the compiled
+  module by `mypy.stubtest` in CI.
+- CI: Rust MSRV job, `cargo doc -D warnings`, ruff + mypy + stubtest job,
+  free-threaded job, `concurrency` cancellation, least-privilege
+  `permissions`, and Dependabot for actions, Cargo and pip.
+
+### Changed
+- **Python ≥ 3.11 is required** (3.9 and 3.10 are past upstream end-of-life),
+  and the abi3 wheel targets `abi3-py311`. The NumPy floor is 1.23.2, the first
+  release with 3.11 wheels; NumPy 1.x and 2.x are both supported.
+- Rust 2024 edition, MSRV 1.85, resolver 3; PyO3 / rust-numpy 0.30.
+  `unsafe_code = "forbid"` is enforced across the core crates.
+- Result classes are immutable (`frozen`) and report `panelkit._panelkit` as
+  their module.
+- Packaging: PEP 639 license metadata (`License-Expression`, `license-files`),
+  PEP 735 dependency groups (`test`, `lint`, `dev`) replace the `test` extra,
+  `maturin >= 1.9.4`, and pytest/ruff/mypy configuration in `pyproject.toml`.
+  The pytest config is strict and treats warnings as errors.
 
 ## [0.3.0] — 2026-08-19
 

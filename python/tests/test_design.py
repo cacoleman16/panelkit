@@ -120,6 +120,15 @@ def test_multi_cell_rejects_overlap_and_empty_donors():
         d.multi_cell(cells={"A": [f"M0{i}" for i in range(6)]}, test_len=6)
 
 
+def test_multi_cell_overlap_message_with_default_integer_names():
+    # Without `names`, markets are named by integer index; the clash message
+    # must still be a ValueError, not a TypeError from str.join.
+    Y, _ = geo_panel(n=6, t=40)
+    d = GeoDesign(Y)
+    with pytest.raises(ValueError, match="overlaps treated cells: 0"):
+        d.multi_cell(cells={"A": [0]}, test_len=6, shared_donors=[0, 1])
+
+
 def test_power_ensemble_present_and_weighted():
     Y, names = geo_panel()
     d = GeoDesign(Y, names=names)
@@ -423,7 +432,7 @@ def test_from_long_errors_on_nonnumeric_and_gaps():
     good_rows = [{"dma": nm, "week": t, "sales": float(Y[i, t])}
                  for i, nm in enumerate(names) for t in range(6)]
     gappy = pd.DataFrame(good_rows).iloc[:-1]         # drop a cell → unbalanced
-    with pytest.raises(ValueError, match="unbalanced|missing"):
+    with pytest.raises(ValueError, match=r"unbalanced|missing"):
         GeoDesign.from_long(gappy, location="dma", time="week", outcome="sales")
 
 
@@ -456,3 +465,60 @@ def test_alpha_affects_power_threshold():
     loose = d.power(treated=["M00"], test_len=10, lifts=[0.0, 0.05], alpha=0.20)
     # A looser alpha makes the critical threshold smaller → power no lower.
     assert loose.best.power[-1] >= strict.best.power[-1] - 1e-9
+
+
+def test_evaluate_ci_is_oriented_by_test_inversion():
+    """With a right-skewed placebo null (some donors spike upward after the
+    test start), the true effect is more plausibly *below* the estimate than
+    above it, so the interval must reach further down than up."""
+    rng = np.random.default_rng(7)
+    n, t, t0 = 30, 50, 40
+    f = np.cumsum(rng.normal(0.0, 1.0, t))
+    Y = 200.0 + rng.uniform(0.5, 1.5, size=(n, 1)) * f + rng.normal(0.0, 0.4, (n, t))
+    Y[1:7, t0:] += np.linspace(10.0, 30.0, 6)[:, None]
+    rep = GeoDesign(Y).evaluate([0], treat_start=t0, methods=["SC"], level=0.9)
+    e = rep.ensemble
+    below, above = e["att"] - e["att_lo"], e["att_hi"] - e["att"]
+    assert below > 2.0 * above
+    # The pointwise and cumulative bands follow the same orientation.
+    assert np.all(e["att_path"] - e["point_lo"] >= e["point_hi"] - e["att_path"] - 1e-9)
+    assert e["cumulative"] - e["cum_lo"] > e["cum_hi"] - e["cumulative"]
+
+
+def test_evaluate_validates_ensemble_weights_like_power():
+    """evaluate() shares power()'s ensemble-weights contract: no negative
+    weights, no names that are not ensemble members, no unknown strings."""
+    Y, names = geo_panel()
+    d = GeoDesign(Y, names=names)
+    kw = dict(treated=["M00"], treat_start=50, methods=["SC", "SDID"])
+    with pytest.raises(ValueError, match="non-negative"):
+        d.evaluate(weights=[2.0, -1.0], **kw)
+    with pytest.raises(ValueError, match="not ensemble members"):
+        d.evaluate(weights={"SC": 1.0, "SDDI": 1.0}, **kw)      # typo
+    with pytest.raises(ValueError, match="unknown ensemble_weights"):
+        d.evaluate(weights="precision", **kw)
+    rep = d.evaluate(weights={"sc": 3.0, "SDID": 1.0}, **kw)    # case-insensitive
+    assert rep.ensemble["weights"] == pytest.approx({"SC": 0.75, "SDID": 0.25})
+
+
+def test_evaluate_is_identical_for_any_thread_count():
+    Y, names = geo_panel(n=16)
+    d = GeoDesign(Y, names=names)
+    serial = d.evaluate(["M00"], treat_start=50, n_jobs=1)
+    threaded = d.evaluate(["M00"], treat_start=50, n_jobs=4)
+    for k in ("att", "att_lo", "att_hi", "cum_lo", "cum_hi"):
+        assert serial.ensemble[k] == threaded.ensemble[k], k
+    assert serial.p_value == threaded.p_value
+    with pytest.raises(ValueError, match="n_jobs"):
+        d.evaluate(["M00"], treat_start=50, n_jobs=0)
+
+
+def test_power_with_too_few_windows_is_honest():
+    """5 windows cannot support a 10%-level test (the smallest attainable
+    p-value is 1/6): nothing is detectable, and the report says why."""
+    Y, names = geo_panel()
+    rep = GeoDesign(Y, names=names).power(["M00"], test_len=6, lifts=[0.0, 0.1, 0.3],
+                                          lookback=5, methods=["SC"], alpha=0.1)
+    assert rep.best.n_windows == 5
+    assert rep.best.power == [0.0, 0.0, 0.0] and rep.mde_pct is None
+    assert "needs at least 9" in rep.summary()

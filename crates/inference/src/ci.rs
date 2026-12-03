@@ -15,7 +15,8 @@ pub struct ConfidenceInterval {
 pub fn percentile_ci(point: f64, draws: &[f64], level: f64) -> ConfidenceInterval {
     assert!(level > 0.0 && level < 1.0);
     let mut sorted = draws.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // total_cmp: a NaN draw sorts last instead of panicking the caller.
+    sorted.sort_by(f64::total_cmp);
     let n = sorted.len();
     let alpha = 1.0 - level;
     let lo = quantile_sorted(&sorted, alpha / 2.0);

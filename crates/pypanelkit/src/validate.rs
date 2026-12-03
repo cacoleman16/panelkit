@@ -8,8 +8,8 @@
 
 use numpy::PyReadonlyArray2;
 use panelkit_linalg::opt::simplex::WeightBounds;
-use pyo3::exceptions::PyValueError;
 use pyo3::PyResult;
+use pyo3::exceptions::PyValueError;
 
 /// The panel must be non-empty and fully finite (no NaN / ±inf cells).
 pub fn check_panel(y: &PyReadonlyArray2<f64>) -> PyResult<(usize, usize)> {

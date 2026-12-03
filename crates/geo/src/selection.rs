@@ -10,8 +10,8 @@ use crate::diagnostics::diagnostics;
 use crate::power::power_curve;
 use crate::types::{FitOptions, Method};
 use panelkit_inference::par_map_items;
-use panelkit_linalg::rng::Xoshiro256pp;
 use panelkit_linalg::Mat;
+use panelkit_linalg::rng::Xoshiro256pp;
 
 /// A scored candidate treatment-market set.
 #[derive(Clone, Debug)]

@@ -9,15 +9,15 @@ pub mod sdid;
 pub mod synthetic;
 
 pub use augmented::{
-    fit as fit_asc, fit_at as fit_asc_at, fit_series as asc_fit_series, AscConfig,
+    AscConfig, fit as fit_asc, fit_at as fit_asc_at, fit_series as asc_fit_series,
 };
 pub use cpasc::{
-    fit as fit_cpasc, fit_at as fit_cpasc_at, CpascConfig, CpascFit, PoolMode, UnitFit,
+    CpascConfig, CpascFit, PoolMode, UnitFit, fit as fit_cpasc, fit_at as fit_cpasc_at,
 };
-pub use demeaned::{fit as fit_fp, fit_at as fit_fp_at, fit_series as fp_fit_series, FpConfig};
-pub use robust::{fit as fit_rsc, fit_at as fit_rsc_at, fit_series as rsc_fit_series, RscConfig};
+pub use demeaned::{FpConfig, fit as fit_fp, fit_at as fit_fp_at, fit_series as fp_fit_series};
+pub use robust::{RscConfig, fit as fit_rsc, fit_at as fit_rsc_at, fit_series as rsc_fit_series};
 pub use sdid::{
-    fit as fit_sdid, fit_at as fit_sdid_at, jackknife_loo_atts as sdid_jackknife_loo_atts,
-    SdidConfig,
+    SdidConfig, fit as fit_sdid, fit_at as fit_sdid_at,
+    jackknife_loo_atts as sdid_jackknife_loo_atts,
 };
-pub use synthetic::{fit as fit_sc, fit_at, fit_series, fit_series_cfg, solve_weights, ScConfig};
+pub use synthetic::{ScConfig, fit as fit_sc, fit_at, fit_series, fit_series_cfg, solve_weights};

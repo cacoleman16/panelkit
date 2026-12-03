@@ -27,13 +27,10 @@ pub struct TwfeFit {
 }
 
 impl TwfeFit {
-    /// t-statistic for `att = 0`.
+    /// t-statistic for `att = 0`. IEEE semantics: `±inf` for a nonzero effect
+    /// with zero SE, NaN when the effect is not identified.
     pub fn t_stat(&self) -> f64 {
-        if self.se > 0.0 {
-            self.att / self.se
-        } else {
-            f64::INFINITY
-        }
+        self.att / self.se
     }
 }
 
@@ -69,7 +66,21 @@ pub fn fit(panel: &Panel) -> TwfeFit {
         num += dd * yt.as_slice()[idx];
         den += dd * dd;
     }
-    let beta = if den > 0.0 { num / den } else { 0.0 };
+    // The treatment dummy is identified only if something survives the two-way
+    // within transform. Judge that relative to D's own size: an absorbed D can
+    // leave rounding-level residue (den ~ 1e-30), not an exact zero.
+    let d_ss: f64 = d.as_slice().iter().map(|v| v * v).sum();
+    let identified = den > 1e-12 * d_ss;
+    if !identified {
+        // Not identified (e.g. one adoption date and no controls): NaN, never a
+        // confident-looking 0 ± 0.
+        return TwfeFit {
+            att: f64::NAN,
+            se: f64::NAN,
+            n_clusters: n,
+        };
+    }
+    let beta = num / den;
 
     // Cluster-robust SE by unit: V = (Σ_i g_i²) / den², g_i = Σ_t D̃_it ê_it.
     let mut meat = 0.0;
@@ -85,11 +96,7 @@ pub fn fit(panel: &Panel) -> TwfeFit {
     // Small-sample cluster correction G/(G-1).
     let g = n as f64;
     let corr = if n > 1 { g / (g - 1.0) } else { 1.0 };
-    let var = if den > 0.0 {
-        corr * meat / (den * den)
-    } else {
-        0.0
-    };
+    let var = corr * meat / (den * den);
 
     TwfeFit {
         att: beta,

@@ -52,6 +52,11 @@ impl Cholesky {
 
     /// Factor `A + ridge * I` (a convenience for regularized normal equations).
     pub fn new_ridge(a: &Mat, ridge: f64) -> Result<Cholesky> {
+        if a.rows() != a.cols() {
+            // Report it like `new` does, before touching a diagonal that a
+            // wide matrix doesn't have.
+            return Cholesky::new(a);
+        }
         let mut m = a.clone();
         for i in 0..m.rows() {
             m.add_to(i, i, ridge);

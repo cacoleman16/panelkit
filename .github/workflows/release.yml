@@ -11,8 +11,13 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Least privilege by default; the publish and release jobs widen it for
+# themselves only.
+permissions:
+  contents: read
+
 env:
-  # Run JS-based actions on Node 24 (silences the Node-20 deprecation warnings).
+  # Run any third-party JS action still declaring Node 20 on Node 24.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
@@ -25,7 +30,7 @@ jobs:
     name: Tag ↔ version consistency
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Verify the tag matches pyproject.toml and Cargo.toml
         run: |
           set -euo pipefail
@@ -69,15 +74,29 @@ jobs:
           - os: windows-latest  # Windows x64
             target: x64
     steps:
-      - uses: actions/checkout@v4
-      - name: Build abi3 wheels
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: |
+            3.14t
+            3.14
+      - name: Build abi3 wheel (CPython >= 3.11)
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           command: build
           args: --release --manifest-path crates/pypanelkit/Cargo.toml --out dist
           manylinux: auto
-      - uses: actions/upload-artifact@v4
+      # The stable ABI does not exist for free-threaded CPython before 3.15, so
+      # 3.14t gets its own version-specific wheel.
+      - name: Build free-threaded wheel (CPython 3.14t)
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          args: --release --manifest-path crates/pypanelkit/Cargo.toml --out dist -i python3.14t
+          manylinux: "2_28"
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: dist
@@ -86,13 +105,13 @@ jobs:
     name: sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
           command: sdist
           args: --manifest-path crates/pypanelkit/Cargo.toml --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdist
           path: dist
@@ -106,13 +125,13 @@ jobs:
     needs: [build-wheels, build-sdist]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: twine check
         run: |
           python -m pip install --upgrade pip twine
@@ -127,7 +146,7 @@ jobs:
     permissions:
       id-token: write # required for trusted publishing
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -142,7 +161,7 @@ jobs:
     permissions:
       contents: write # required to create/update the GitHub Release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

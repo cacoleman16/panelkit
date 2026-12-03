@@ -30,9 +30,9 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
-use panelkit_linalg::ops::norms::nrm2;
-use panelkit_linalg::opt::simplex::{sc_weights_bounded, WeightBounds};
 use panelkit_linalg::Mat;
+use panelkit_linalg::ops::norms::nrm2;
+use panelkit_linalg::opt::simplex::{WeightBounds, sc_weights_bounded};
 
 /// Configuration for the demeaned (Ferman–Pinto) synthetic control.
 #[derive(Clone, Copy, Debug)]

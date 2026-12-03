@@ -11,10 +11,10 @@
 
 use crate::panel::Panel;
 use crate::result::ScFit;
+use panelkit_linalg::Mat;
 use panelkit_linalg::ops::matmul::{matvec, matvec_t, syrk_ata};
 use panelkit_linalg::ops::norms::nrm2;
-use panelkit_linalg::opt::simplex::{solve_bounded, WeightBounds};
-use panelkit_linalg::Mat;
+use panelkit_linalg::opt::simplex::{WeightBounds, solve_bounded};
 
 /// Configuration for the synthetic-control fit.
 #[derive(Clone, Copy, Debug)]

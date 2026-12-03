@@ -20,7 +20,12 @@ report with professional graphs — the planning layer in front of a geo test.
 
 from __future__ import annotations
 
-from typing import Sequence
+import functools
+import math
+import os
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import numpy as np
 
@@ -95,6 +100,26 @@ def _check_weight_bounds(min_weight, max_weight):
     if lo > hi:
         raise ValueError(f"min_weight ({lo}) must not exceed max_weight ({hi})")
     return lo, hi
+
+
+def _n_workers(n_jobs):
+    """Resolve an sklearn-style ``n_jobs`` (None / -1 = all cores)."""
+    if n_jobs is None or int(n_jobs) == -1:
+        count = getattr(os, "process_cpu_count", os.cpu_count)()  # 3.13+: affinity-aware
+        return max(1, count or 1)
+    n = int(n_jobs)
+    if n < 1:
+        raise ValueError(f"n_jobs must be >= 1, -1, or None; got {n_jobs}")
+    return n
+
+
+def _thread_map(fn, items, n_jobs):
+    """Ordered map over a thread pool (serial when one worker suffices)."""
+    workers = min(_n_workers(n_jobs), len(items))
+    if workers <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return list(ex.map(fn, items))
 
 
 def _block_bootstrap_paths(pre_gaps, length, block_len, n_reps, seed):
@@ -189,7 +214,7 @@ class _PowerReport:
         if ens is not None and ens.ensemble_weights is not None:
             wstr = ", ".join(f"{nm} {100*w:.0f}%"
                              for nm, w in zip(self.ensemble_members,
-                                              ens.ensemble_weights))
+                                              ens.ensemble_weights, strict=True))
             lines.append(f"   ENSEMBLE weights: {wstr}")
         lines.append("")
         lines.append("Diagnostics:")
@@ -198,10 +223,20 @@ class _PowerReport:
         lines.append(f"   • Improvement over naive DiD     : {100*d.improvement_vs_naive:.0f}% lower pre-period error")
         lines.append(f"   • Seasonality strength           : {d.seasonality_strength:.2f}")
         lines.append(f"   • Pre-period stability           : {d.stability_score:.2f}")
-        if d.warnings:
+        warnings = list(d.warnings)
+        n_win = self.best.n_windows
+        need = math.ceil(1.0 / self.alpha - 1.0 - 1e-9)
+        if n_win < need:
+            warnings.insert(0, (
+                f"Only {n_win} historical test windows: a test at alpha={self.alpha:g} "
+                f"needs at least {need} to control false positives, so nothing is "
+                "detectable. Use more history, a larger lookback, a shorter test, or "
+                "a larger alpha."
+            ))
+        if warnings:
             lines.append("")
             lines.append("⚠ Warnings:")
-            for w in d.warnings:
+            for w in warnings:
                 lines.append(f"   • {w}")
         lines.append("")
         lines.append(_verdict(d.confidence, self.mde_pct))
@@ -587,7 +622,7 @@ class GeoDesign:
         return _PowerReport(self, idx, names, test_len, results, diag, rec, alpha,
                             target_power, ensemble_members=members if ensemble else ())
 
-    def diagnose(self, treated, test_len: int, exclude=None) -> "_DiagnosticsReport":
+    def diagnose(self, treated, test_len: int, exclude=None) -> _DiagnosticsReport:
         """Real-world guardrails for a treated-market set: pre-period fit,
         seasonality, holdout, stability, and warnings — with a visual.
 
@@ -712,7 +747,7 @@ class GeoDesign:
         lookback: int | None = None,
         include=None,
         exclude=None,
-    ) -> "_ScenarioGrid":
+    ) -> _ScenarioGrid:
         """Sweep designs across **specifications** — test length × number of geos
         × significance level (alpha) — and recommend the best.
 
@@ -752,7 +787,7 @@ class GeoDesign:
 
     def multi_cell(
         self,
-        cells: "dict",
+        cells: dict,
         test_len: int,
         *,
         shared_donors=None,
@@ -765,7 +800,7 @@ class GeoDesign:
         ensemble_members: Sequence[str] | None = None,
         min_weight: float = 0.0,
         max_weight: float = 1.0,
-    ) -> "_MultiCellReport":
+    ) -> _MultiCellReport:
         """Power a **simultaneous multi-cell** geo test.
 
         A multi-cell test runs several *disjoint* treatment cells at the same time
@@ -802,7 +837,7 @@ class GeoDesign:
             if len(set(idx)) != len(idx):
                 raise ValueError(f"cell {label!r} lists a market more than once")
         # Cells must be disjoint.
-        seen = {}
+        seen: dict[int, str] = {}
         for label, idx in cell_idx.items():
             for i in idx:
                 if i in seen:
@@ -819,7 +854,7 @@ class GeoDesign:
             if clash:
                 raise ValueError(
                     "shared_donors overlaps treated cells: "
-                    + ", ".join(self.names[i] for i in clash)
+                    + ", ".join(str(self.names[i]) for i in clash)
                 )
         else:
             donors = [i for i in range(self.n) if i not in treated_all]
@@ -869,7 +904,8 @@ class GeoDesign:
         min_weight: float = 0.0,
         max_weight: float = 1.0,
         exclude=None,
-    ) -> "_EvalReport":
+        n_jobs: int | None = None,
+    ) -> _EvalReport:
         """Estimate the realized effect of a geo test that has **already run**.
 
         This is the measurement counterpart to :meth:`power`: given the treated
@@ -916,6 +952,10 @@ class GeoDesign:
             ``max_weight=0.25`` forbids any single donor from carrying more than
             a quarter of the synthetic market, ``min_weight`` forces every donor
             to carry at least that share. RSC has no bounded weights.
+        n_jobs : int, optional
+            Threads for the placebo refits (each releases the GIL, so they run
+            truly in parallel). ``None`` = every available core, ``1`` = serial.
+            Results are identical for any value.
 
         Returns
         -------
@@ -933,7 +973,8 @@ class GeoDesign:
             return sub.evaluate(tnames, treat_start, methods=methods, weights=weights,
                                 level=level, inference=inference, max_placebo=max_placebo,
                                 n_boot=n_boot, block_len=block_len, seed=seed,
-                                min_weight=min_weight, max_weight=max_weight)
+                                min_weight=min_weight, max_weight=max_weight,
+                                n_jobs=n_jobs)
         idx = list(dict.fromkeys(self._resolve(treated)))  # dedup, preserve order
         self._check_donors_remain(idx)
         names = [self.names[i] for i in idx]
@@ -946,6 +987,13 @@ class GeoDesign:
         if not methods:
             raise ValueError("methods is empty — nothing to fit")
         lo, hi = _check_weight_bounds(min_weight, max_weight)
+        # Validate the ensemble weights before any fitting, so a typo fails fast.
+        # Same contract as power()'s ensemble_weights: "auto" | "equal" | a dict
+        # keyed by member name | one number per member; non-negative, sum > 0.
+        ens_raw = _ensemble_weight_arg(weights, methods)
+        inference = str(inference).lower()
+        if inference not in ("placebo", "bootstrap"):
+            raise ValueError("inference must be 'placebo' or 'bootstrap'")
 
         def _fit(method, tr, Y=None):
             Y = self.Y if Y is None else Y
@@ -964,7 +1012,7 @@ class GeoDesign:
         order = methods
 
         # --- point estimates on the treated set ---
-        per = {}
+        per: dict[str, dict[str, Any]] = {}
         for m in methods:
             fit = _fit(m, idx)
             att_path = np.asarray(fit.att_path, dtype=float)
@@ -989,17 +1037,17 @@ class GeoDesign:
                 "pre_rmspe": float(fit.pre_rmspe),
             }
 
-        inference = str(inference).lower()
-        if inference not in ("placebo", "bootstrap"):
-            raise ValueError("inference must be 'placebo' or 'bootstrap'")
         a = (1.0 - float(level)) / 2.0
 
         def _ci(point, null_samples):
-            """Pivot CI: point estimate ± the null spread (null ≈ 0). Returns NaN
-            when there are too few null samples — never a fake zero-width CI."""
+            """Test-inversion CI. Null samples are draws of the estimator's error
+            ``e`` (effect ≈ 0), and ``point = θ + e``, so θ is retained iff
+            ``point − θ`` sits inside the null's central range:
+            ``[point − q_hi, point − q_lo]``. Returns NaN when there are too few
+            null samples — never a fake zero-width CI."""
             if len(null_samples) >= 2:
-                return point + float(np.quantile(null_samples, a)), \
-                    point + float(np.quantile(null_samples, 1.0 - a))
+                return point - float(np.quantile(null_samples, 1.0 - a)), \
+                    point - float(np.quantile(null_samples, a))
             return float("nan"), float("nan")
 
         # --- engine: per-method null att-samples (+ donor placebo paths if used) ---
@@ -1015,14 +1063,22 @@ class GeoDesign:
             if nd > int(max_placebo):
                 rng = np.random.default_rng(int(seed))
                 rows = sorted(int(r) for r in rng.choice(nd, int(max_placebo), replace=False))
-            pb = {m: [] for m in methods}    # per method: list of (att_path, pre_rmspe)
+            pb: dict[str, list[Any]] = {m: [] for m in methods}    # per method: list of (att_path, pre_rmspe)
             # Need >= 2 donors so a placebo (1 treated + >= 1 control) is fittable;
             # otherwise leave pb empty → inference is reported undefined/low-power.
             if nd >= 2:
-                for r in rows:
-                    for m in methods:
-                        fj = _fit(m, [r], ydon)
-                        pb[m].append((np.asarray(fj.att_path, dtype=float), float(fj.pre_rmspe)))
+                jobs = [(r, m) for r in rows for m in methods]
+
+                def _placebo(job):
+                    r, m = job
+                    fj = _fit(m, [r], ydon)
+                    return np.asarray(fj.att_path, dtype=float), float(fj.pre_rmspe)
+
+                # Every fit releases the GIL inside Rust, so threads run in
+                # parallel; map() keeps submission order, so the result does not
+                # depend on the thread count.
+                for (_, m), out in zip(jobs, _thread_map(_placebo, jobs, n_jobs), strict=True):
+                    pb[m].append(out)
 
             def _kept_att(samples, treated_pre_m):
                 keep = [p.mean() for (p, pre) in samples
@@ -1030,7 +1086,9 @@ class GeoDesign:
                 if len(keep) < 5 and samples:
                     keep = [p.mean() for (p, _) in samples]
                 return np.array(keep)
-            null_att = {m: _kept_att(pb[m], per[m]["pre_rmspe"]) for m in order}
+            null_att: dict[str, Any] = {
+                m: _kept_att(pb[m], per[m]["pre_rmspe"]) for m in order
+            }
         else:  # bootstrap of pre-period residuals
             null_att = {}
             for m in order:
@@ -1042,26 +1100,15 @@ class GeoDesign:
         def _null_sd(m):
             v = null_att[m]
             return float(np.std(v)) if len(v) > 1 else 1.0
-        if isinstance(weights, str) and weights.lower() == "equal":
-            wv = [1.0 / len(order)] * len(order)
-        elif isinstance(weights, str) and weights.lower() == "auto":
+        raw = ens_raw
+        if raw is None:  # "auto": inverse null variance (precision) per method
             prec = [1.0 / max(_null_sd(m) ** 2, 1e-300) for m in order]
             s = sum(prec)
             wv = [p / s for p in prec] if s > 0 else [1.0 / len(order)] * len(order)
-        elif isinstance(weights, dict):
-            norm = {str(k).upper(): v for k, v in weights.items()}  # case-insensitive
-            raw = [float(norm.get(m, 0.0)) for m in order]
-            s = sum(raw)
-            if s <= 0:
-                raise ValueError("ensemble weights must sum to > 0")
-            wv = [r / s for r in raw]
         else:
-            raw = [float(x) for x in weights]
-            if len(raw) != len(order) or sum(raw) <= 0:
-                raise ValueError(f"weights must be one non-negative number per method {order}")
             s = sum(raw)
             wv = [r / s for r in raw]
-        wmap = dict(zip(order, wv))
+        wmap = dict(zip(order, wv, strict=True))
 
         # --- per-method point CIs from each method's null att spread ---
         for m in order:
@@ -1098,13 +1145,14 @@ class GeoDesign:
 
         # --- shared: pointwise / cumulative / mean CIs + p-value from the null ---
         if n_pb >= 2:
-            point_lo = ens_path + np.quantile(pb_mat, a, axis=0)
-            point_hi = ens_path + np.quantile(pb_mat, 1.0 - a, axis=0)
+            # Same test inversion as _ci, per period and per horizon.
+            point_lo = ens_path - np.quantile(pb_mat, 1.0 - a, axis=0)
+            point_hi = ens_path - np.quantile(pb_mat, a, axis=0)
             point_hw = float(np.quantile(np.abs(pb_mat), float(level)))
             cum_pb = np.cumsum(pb_mat, axis=1)
             run = np.cumsum(ens_path)
-            cum_lo_band = np.quantile(cum_pb, a, axis=0)
-            cum_hi_band = np.quantile(cum_pb, 1.0 - a, axis=0)
+            cum_lo_band = -np.quantile(cum_pb, 1.0 - a, axis=0)
+            cum_hi_band = -np.quantile(cum_pb, a, axis=0)
             pb_att = pb_mat.mean(axis=1)
             p_value = float((1.0 + np.sum(np.abs(pb_att) >= abs(ens_att))) / (1.0 + n_pb))
         else:
@@ -1262,7 +1310,7 @@ class _MultiCellReport:
             if len(mkts) > 26:
                 mkts = mkts[:25] + "…"
             mde = f"{100*rep.mde_pct:.2f}%" if rep.mde_pct is not None else "—"
-            lines.append(f"{str(label):<14}{mkts:<28}{mde:>8}"
+            lines.append(f"{label!s:<14}{mkts:<28}{mde:>8}"
                          f"{rep.confidence:>6.0f}{100*rep.diagnostics.holdout_pct:>8.1f}%")
         lines.append("")
         worst = [l for l, r in self.cells.items() if r.mde_pct is None]
@@ -1405,23 +1453,49 @@ _METHOD_COLORS = {"SC": _PK_GREY, "ASC": _PK_AMBER, "SDID": _PK_BLUE,
 
 
 def _require_mpl():
+    """Import matplotlib lazily and return ``(matplotlib, Figure)``.
+
+    Figures are built with the object-oriented ``Figure`` API, never pyplot: no
+    backend switch, no global figure registry, no rcParams mutation. The caller's
+    matplotlib state is untouched, a returned figure displays exactly once in
+    Jupyter, and saving figures in a loop leaks nothing.
+    """
     try:
         import matplotlib
+        from matplotlib.figure import Figure
     except ImportError as e:  # pragma: no cover
         raise ImportError(
             "plotting needs matplotlib — install it with `pip install panelkit[plot]`"
         ) from e
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    return matplotlib, plt
+    return matplotlib, Figure
+
+
+# House text sizes for the dense multi-panel figures, applied with a scoped
+# ``rc_context`` so they never leak into the caller's rcParams.
+_DENSE_RC = {"font.size": 11, "axes.titlesize": 12}
+
+
+def _scoped_rc(rc):
+    """Decorator: run a figure builder inside ``matplotlib.rc_context(rc)``."""
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            mpl, _ = _require_mpl()
+            with mpl.rc_context(rc):
+                return fn(*args, **kwargs)
+
+        return wrapper
+
+    return deco
 
 
 def _plot_power(rep: _PowerReport, path):
-    _, plt = _require_mpl()
+    _, Figure = _require_mpl()
     from matplotlib.gridspec import GridSpec
 
     best = rep.best
-    fig = plt.figure(figsize=(11, 7.2))
+    fig = Figure(figsize=(11, 7.2))
     fig.patch.set_facecolor("white")
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1.25, 1.0], hspace=0.34, wspace=0.26)
 
@@ -1493,8 +1567,9 @@ def _plot_power(rep: _PowerReport, path):
 _GEO_PALETTE = ["#2563eb", "#059669", "#d97706", "#dc2626", "#7c3aed", "#0891b2"]
 
 
-def _plot_scenarios(grid: "_ScenarioGrid", path):
-    _, plt = _require_mpl()
+@_scoped_rc(_DENSE_RC)
+def _plot_scenarios(grid: _ScenarioGrid, path):
+    mpl, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
 
@@ -1504,8 +1579,7 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
     color_for = {ng: _GEO_PALETTE[i % len(_GEO_PALETTE)]
                  for i, ng in enumerate(grid.n_geos_options)}
 
-    plt.rcParams.update({"font.size": 11, "axes.titlesize": 12})
-    fig = plt.figure(figsize=(12, 7.6))
+    fig = Figure(figsize=(12, 7.6))
     fig.patch.set_facecolor("white")
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1.15, 1.0], hspace=0.42, wspace=0.30)
 
@@ -1560,7 +1634,7 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
                 grid_mde[i, k] = 100 * r["mde_pct"]
     # with_extremes returns a copy with the "bad" (masked / NaN) colour set;
     # it replaces the now-deprecated Colormap.set_bad mutation.
-    cmap = plt.get_cmap("RdYlGn_r").with_extremes(bad="#e5e7eb")  # grey for un-powered cells
+    cmap = mpl.colormaps["RdYlGn_r"].with_extremes(bad="#e5e7eb")  # grey for un-powered cells
     finite = grid_mde[_np.isfinite(grid_mde)]
     vmin = float(finite.min()) if finite.size else 0.0
     vmax = float(finite.max()) if finite.size else 1.0
@@ -1596,7 +1670,7 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
                 xs.append(a)
                 ys.append(100 * r["mde_pct"])
         ax3.plot(xs, ys, "o-", color=_PK_BLUE, lw=2.6, markersize=7)
-        for xa, ya in zip(xs, ys):
+        for xa, ya in zip(xs, ys, strict=True):
             ax3.annotate(f"{ya:.1f}%", (xa, ya), textcoords="offset points",
                          xytext=(0, 8), ha="center", fontsize=9)
         ax3.set_xlabel("significance level α")
@@ -1630,8 +1704,9 @@ def _plot_scenarios(grid: "_ScenarioGrid", path):
     return fig
 
 
-def _plot_guardrails(rep: "_DiagnosticsReport", path):
-    _, plt = _require_mpl()
+@_scoped_rc(_DENSE_RC)
+def _plot_guardrails(rep: _DiagnosticsReport, path):
+    _, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
 
@@ -1640,8 +1715,7 @@ def _plot_guardrails(rep: "_DiagnosticsReport", path):
     T = len(rep.treated_series)
     x = _np.arange(T)
 
-    plt.rcParams.update({"font.size": 11, "axes.titlesize": 12})
-    fig = plt.figure(figsize=(12, 7.8))
+    fig = Figure(figsize=(12, 7.8))
     fig.patch.set_facecolor("white")
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1.0, 1.0], hspace=0.40, wspace=0.26)
 
@@ -1725,14 +1799,14 @@ def _plot_guardrails(rep: "_DiagnosticsReport", path):
     return fig
 
 
-def _plot_multicell(rep: "_MultiCellReport", path):
-    _, plt = _require_mpl()
+def _plot_multicell(rep: _MultiCellReport, path):
+    _, Figure = _require_mpl()
 
     labels = list(rep.cells)
     colors = {lab: _GEO_PALETTE[i % len(_GEO_PALETTE)] for i, lab in enumerate(labels)}
 
-    fig, (axL, axR) = plt.subplots(1, 2, figsize=(13, 5.4),
-                                   gridspec_kw={"width_ratios": [1.5, 1.0]})
+    fig = Figure(figsize=(13, 5.4))
+    axL, axR = fig.subplots(1, 2, gridspec_kw={"width_ratios": [1.5, 1.0]})
     fig.patch.set_facecolor("white")
 
     # ---- Left: per-cell power curve (recommended method). ----
@@ -1755,7 +1829,7 @@ def _plot_multicell(rep: "_MultiCellReport", path):
     finite = [100 * m for m in mdes if m is not None]
     cap = (max(finite) * 1.25) if finite else 10.0
     y = list(range(len(labels)))
-    for yi, lab in zip(y, labels):
+    for yi, lab in zip(y, labels, strict=True):
         m = rep.cells[lab].mde_pct
         if m is None:
             axR.barh(yi, cap, color="#e5e7eb", height=0.6, hatch="//",
@@ -1785,8 +1859,8 @@ def _plot_multicell(rep: "_MultiCellReport", path):
     return fig
 
 
-def _plot_eval(rep: "_EvalReport", path):
-    _, plt = _require_mpl()
+def _plot_eval(rep: _EvalReport, path):
+    _, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
 
@@ -1796,7 +1870,7 @@ def _plot_eval(rep: "_EvalReport", path):
     post = x[t0:]
     cl = int(round(100 * rep.level))
 
-    fig = plt.figure(figsize=(12, 7.6))
+    fig = Figure(figsize=(12, 7.6))
     fig.patch.set_facecolor("white")
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1.15, 1.0], hspace=0.36, wspace=0.26)
 
@@ -1839,7 +1913,7 @@ def _plot_eval(rep: "_EvalReport", path):
     axc = fig.add_subplot(gs[1, 1])
     rows = list(rep.per.items()) + [("ENSEMBLE", rep.ensemble)]
     yy = list(range(len(rows)))
-    for yi, (m, r) in zip(yy, rows):
+    for yi, (m, r) in zip(yy, rows, strict=True):
         lift = 100 * r["lift"]
         lo, hi = 100 * r["lift_lo"], 100 * r["lift_hi"]
         col = _METHOD_COLORS.get(m, _PK_GREY)
@@ -1866,14 +1940,15 @@ def _plot_eval(rep: "_EvalReport", path):
     return fig
 
 
-def _plot_eval_timeline(rep: "_EvalReport", path):
+@_scoped_rc(_DENSE_RC)
+def _plot_eval_timeline(rep: _EvalReport, path):
     """Pointwise + cumulative effect over the full timeline, with CI bands.
 
     Bands come from the in-space placebo distribution (every donor refit as if
     treated): the pointwise band is the per-period placebo spread around the
     estimate; the cumulative band grows with horizon as the placebo
     cumulative-sums spread out."""
-    _, plt = _require_mpl()
+    _, Figure = _require_mpl()
     import numpy as _np
     from matplotlib.gridspec import GridSpec
 
@@ -1886,8 +1961,7 @@ def _plot_eval_timeline(rep: "_EvalReport", path):
     hw = e.get("point_hw", 0.0)
     cl = int(round(100 * rep.level))
 
-    plt.rcParams.update({"font.size": 11, "axes.titlesize": 12})
-    fig = plt.figure(figsize=(12, 7.8))
+    fig = Figure(figsize=(12, 7.8))
     fig.patch.set_facecolor("white")
     gs = GridSpec(2, 1, figure=fig, height_ratios=[1.0, 1.0], hspace=0.32)
 

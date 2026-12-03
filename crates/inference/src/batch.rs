@@ -7,11 +7,11 @@
 //! just the ATTs (the statistic a power curve needs), keeping the result small.
 
 use crate::parallel::par_map_items;
-use panelkit_estimators::sc::{
-    fit_asc_at, fit_at as sc_fit_at, fit_fp_at, fit_rsc_at, fit_sdid_at, AscConfig, FpConfig,
-    RscConfig, ScConfig, SdidConfig,
-};
 use panelkit_estimators::Panel;
+use panelkit_estimators::sc::{
+    AscConfig, FpConfig, RscConfig, ScConfig, SdidConfig, fit_asc_at, fit_at as sc_fit_at,
+    fit_fp_at, fit_rsc_at, fit_sdid_at,
+};
 
 /// Fit synthetic control across many panels in parallel; returns one ATT per
 /// panel (replication order preserved).
