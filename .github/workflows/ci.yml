@@ -52,7 +52,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.85
+      # Pin the toolchain with the input, not the ref: Dependabot reads
+      # `@1.85` as an action version and "upgrades" it to a Rust release that
+      # does not exist (it proposed @1.120). It leaves the `@master` branch ref alone.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
       - uses: Swatinem/rust-cache@v2
       - name: Check the workspace builds on the declared rust-version
         run: cargo check --workspace --all-targets --locked
