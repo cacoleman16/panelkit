@@ -12,9 +12,11 @@
 //! unit's SC weights are re-estimated on **all T periods** (under H₀ the post
 //! periods are just more untreated observations), the resulting residual paths
 //! are pooled with weights computed from the same full-sample fit, and the
-//! post-period block of that path is compared against all circularly-shifted
-//! blocks. Estimating everything symmetrically in time is what makes the
-//! blocks (approximately) exchangeable under H₀ — permuting the *main* fit's
+//! whole post-period window of that path is compared against every
+//! circularly-shifted window (CWZ moving-block permutations; `block_len` sets
+//! the block scale at which each window is scored — see [`CpascConfig`]).
+//! Estimating everything symmetrically in time is what makes the shifted
+//! windows (approximately) exchangeable under H₀ — permuting the *main* fit's
 //! residuals would mix in-sample pre-period imbalance with out-of-sample
 //! post-period prediction error and reject too often exactly when the fit is
 //! good.
@@ -52,8 +54,16 @@ pub enum PoolMode {
 pub struct CpascConfig {
     pub asc: AscConfig,
     pub mode: PoolMode,
-    /// Block length for the conformal block-permutation test (post-period
-    /// blocks). If `None`, uses the full post-period as a single block.
+    /// Block length (periods) for the conformal moving-block test. The test
+    /// always uses the **whole** post window: every circular shift of the
+    /// residual path is scored on its full `t_post`-period window, cut into
+    /// consecutive `block_len`-period blocks, by the largest block mean
+    /// |residual| (exact ties broken by the window mean). Set it near the
+    /// length of the shortest effect episode the test should be sharp against
+    /// (e.g. a late-onset or transient effect). `None`, or any value
+    /// `>= t_post`, scores the window as one block: the CWZ whole-window mean
+    /// |residual|, the most powerful choice for an effect that persists
+    /// through the post period.
     pub block_len: Option<usize>,
 }
 
@@ -317,34 +327,112 @@ fn assign_weights(units: &mut [UnitFit], mode: PoolMode) {
     }
 }
 
-/// Conformal block-permutation p-value (Chernozhukov–Wüthrich–Zhu style).
+/// Conformal moving-block permutation p-value for H₀: no effect
+/// (Chernozhukov, Wüthrich & Zhu 2021, *JASA*, "moving block" permutations).
 ///
-/// Under H₀ of no effect and stationary residuals, the post-period block of the
-/// residual path is exchangeable with all circularly-shifted blocks of the same
-/// length. The statistic is the mean absolute residual within a block; the
-/// p-value is the share of candidate blocks at least as extreme as the actual
-/// post-period block.
+/// **Reference set.** The `t` circular shifts of the null-imposed residual
+/// path. Shift `j` is scored on its full `t_post`-period window
+/// `[j, j + t_post)` (circular), so the observed window `[t0, t)` holds *every*
+/// post period. Under H₀ the residual path is (approximately) invariant to
+/// circular shifts, and because the shifts form a group the p-value is valid for
+/// *any* statistic of the window (CWZ Thm. 1). It is exact under exact
+/// exchangeability and asymptotically valid under weak dependence and
+/// stationarity. Windows that straddle the pre/post boundary belong in the
+/// reference set: under the imposed null no period is treated. Dropping them
+/// would break the group property that delivers validity. Under an alternative,
+/// a shifted window can only hold a strict subset of the treated periods, so
+/// straddling costs some power but can never hide the effect.
+///
+/// **Statistic.** The window is cut into consecutive `blk`-period blocks
+/// (`blk = block_len`, clamped to `1..=t_post`). If `blk` does not divide
+/// `t_post`, one extra block is anchored at the window's end, so every period
+/// is covered and every block has the same length and noise level. The
+/// statistic is the pair
+///
+/// ```text
+/// S(w) = ( max over blocks b of mean_{i∈b} |w_i| ,  mean_i |w_i| )
+/// ```
+///
+/// compared lexicographically. The p-value is the share of shifts with
+/// `S ≥ S_observed`, so the granularity is `1/t`. With `blk = t_post`
+/// (`block_len` `None` or ≥ `t_post`) there is one block, and `S` is CWZ's
+/// `q = 1` statistic (the whole-window mean |residual|). That case is
+/// bit-identical to the previous single-block test.
+///
+/// **Why this statistic.** An earlier version scored only the first `blk` post
+/// periods `[t0, t0 + blk)`, so effects in `[t0 + blk, t)` were never tested.
+/// Worse, the reference blocks lying inside the later post window carried
+/// exactly the effect being missed. A late-onset effect therefore gave a
+/// near-uniform (or large) p-value. The full-window design fixes that and
+/// keeps the moving-block meaning of `block_len`: residuals are judged in
+/// contiguous blocks, and each block is ranked against the same circular
+/// blocks as before. Taking the max over blocks is the min-p (Tippett)
+/// combination of those per-block tests. It is calibrated jointly under the
+/// shift group, so it needs no multiplicity correction, and it localizes: a
+/// block-length episode anywhere in the post window drives `S`.
+///
+/// The alternative, averaging the per-block p-values, was rejected for two
+/// reasons:
+/// - The mean of dependent p-values is not itself a valid p-value. It needs a
+///   factor of 2 (Rüschendorf 1982; Vovk & Wang 2020).
+/// - The untreated blocks of a late-onset effect contribute roughly uniform
+///   p-values that pull the average toward 1/2. In simulation it detected no
+///   late-onset effects at all.
+///
+/// The whole-window mean alone would also be valid, but it ignores
+/// `block_len`. It also dilutes a short episode: every shift that still
+/// contains the full episode competes with the observed window.
+///
+/// **Tie-break.** A shift by a multiple of `blk` shares blocks with the
+/// observed window, so the block max often ties *exactly*. Block means are
+/// computed once and reused, so shared blocks are bit-identical. Counting
+/// those ties against the observed window made the test strongly conservative,
+/// down to never rejecting at α = 0.1 for `blk = t_post / 4`. Ordering exact
+/// ties by the whole-window mean restores near-exact size.
+///
+/// **Choosing `block_len`.** Power is best when `block_len` is near the length
+/// of the shortest effect episode the test should catch. Blocks much shorter
+/// than the episode let several shifted windows contain a fully affected block,
+/// each competing with the observed one. A persistent effect is caught best by
+/// the single whole-window block.
 fn conformal_pvalue(residual: &[f64], t0: usize, block_len: Option<usize>) -> f64 {
     let t = residual.len();
+    if t0 >= t {
+        return 1.0; // no post periods: no evidence against H₀
+    }
     let t_post = t - t0;
-    let blk = block_len.unwrap_or(t_post).clamp(1, t);
+    let blk = block_len.unwrap_or(t_post).clamp(1, t_post);
 
-    let block_stat = |start: usize| -> f64 {
+    // Block offsets within a window: consecutive blocks from the window start,
+    // plus an end-anchored block when `blk` does not divide `t_post`.
+    let mut offsets: Vec<usize> = (0..=t_post - blk).step_by(blk).collect();
+    if t_post % blk != 0 {
+        offsets.push(t_post - blk);
+    }
+
+    // Mean |residual| over the circular run of `len` periods from `start`.
+    let run_mean = |start: usize, len: usize| -> f64 {
         let mut s = 0.0;
-        for k in 0..blk {
+        for k in 0..len {
             s += residual[(start + k) % t].abs();
         }
-        s / blk as f64
+        s / len as f64
+    };
+    // Every circular block mean, computed once so that windows sharing a block
+    // see the same value (exact ties are then broken by the window mean, not
+    // by rounding noise).
+    let block_mean: Vec<f64> = (0..t).map(|s| run_mean(s, blk)).collect();
+    let stat = |start: usize| -> (f64, f64) {
+        let peak = offsets
+            .iter()
+            .map(|&o| block_mean[(start + o) % t])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (peak, run_mean(start, t_post))
     };
 
-    // Observed statistic on the actual post-period block.
-    let observed = block_stat(t0);
-    // All circular start positions are candidate placebo blocks.
-    let mut n_extreme = 0usize;
-    for start in 0..t {
-        if block_stat(start) >= observed {
-            n_extreme += 1;
-        }
-    }
+    let observed = stat(t0);
+    let at_least_as_extreme =
+        |s: (f64, f64)| s.0 > observed.0 || (s.0 == observed.0 && s.1 >= observed.1);
+    let n_extreme = (0..t).filter(|&j| at_least_as_extreme(stat(j))).count();
     n_extreme as f64 / t as f64
 }
