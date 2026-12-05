@@ -8,7 +8,7 @@ bumps may add features, patch bumps fix behavior).
 The single source of truth for the version is `Cargo.toml [workspace.package]`
 (mirrored in `pyproject.toml`); `panelkit.__version__` derives from it.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-05
 
 A correctness and modernization pass. Several fixes change reported numbers:
 the bugs they fix made results wrong without any error being raised.
@@ -182,7 +182,8 @@ Rapid post-launch iteration hardening the estimators and inference:
   geo experiments (SC, ASC, SDID, DiD, MC-NNM) on a dependency-free Rust
   numerical core, exposed to Python via PyO3.
 
-[0.3.0]: https://github.com/cacoleman16/panelkit/compare/v0.2.8...HEAD
+[0.4.0]: https://github.com/cacoleman16/panelkit/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/cacoleman16/panelkit/compare/v0.2.8...v0.3.0
 [0.2.1]: https://github.com/cacoleman16/panelkit/compare/v0.2.0...v0.2.8
 [0.2.0]: https://github.com/cacoleman16/panelkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cacoleman16/panelkit/releases/tag/v0.1.0
