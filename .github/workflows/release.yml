@@ -30,7 +30,7 @@ jobs:
     name: Tag ↔ version consistency
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Verify the tag matches pyproject.toml and Cargo.toml
         run: |
           set -euo pipefail
@@ -74,8 +74,8 @@ jobs:
           - os: windows-latest  # Windows x64
             target: x64
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: |
             3.14t
@@ -105,7 +105,7 @@ jobs:
     name: sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
@@ -129,7 +129,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: twine check
