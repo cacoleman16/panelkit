@@ -179,19 +179,38 @@ inference.
 **Estimand.** Pooled ATT across treated units (equal-ish for `mspe`/`stratified`,
 baseline-weighted/cumulative for `cumulative`).
 
-**Inference.** **Conformal block permutation under a null-imposed refit**
-(Chernozhukov–Wüthrich–Zhu style). To test H₀ of no effect, each unit's SC
-weights are re-estimated on *all* T periods (under H₀ the post periods are just
-more untreated data) and the pooled full-sample residual path is permuted: the
-post-treatment block is compared against every circularly-shifted block, and
-the p-value is the share at least as extreme. Fitting everything symmetrically
-in time is what makes the blocks exchangeable under H₀ — permuting the main
+**Inference.** **Conformal moving-block permutation under a null-imposed
+refit** (Chernozhukov, Wüthrich & Zhu 2021). To test H₀ of no effect, each
+unit's SC weights are re-estimated on *all* T periods (under H₀ the post periods
+are just more untreated data). The pooled full-sample residual path is then
+shifted circularly: the **whole** post-treatment window is compared against
+the same-length window at each of the T circular shifts, and the p-value is the
+share of shifts at least as extreme. Fitting everything symmetrically in time
+is what makes the shifted windows exchangeable under H₀. Permuting the main
 fit's residuals (in-sample pre vs out-of-sample post) over-rejects exactly when
-the fit is good. Two practical notes: the p-value has granularity `1/T` (a
-30-period panel cannot reach p < 0.033), and a valid permutation test trades
-some power for size — persistent effects are partially absorbed by the
-full-sample fit, so detection needs a clearly visible effect. Tune resolution
-with `block_len`.
+the fit is good.
+
+**`block_len`** sets the scale at which each window is scored. It never
+changes which post periods count: every post period enters the test. Each
+window is cut into consecutive `block_len`-period blocks and scored by its
+largest block mean |residual|. Exact ties, which happen when two shifted
+windows share their peak block, are broken by the whole-window mean. Choosing
+it:
+- The default (`None`, or any value ≥ the post length) is a single block, the
+  whole-window mean |residual|. This is the most powerful choice for an effect
+  that persists through the post period.
+- Set `block_len` near the length of the shortest effect episode you want to
+  catch, such as a lift that starts halfway through the test or a transient
+  promo. On the test suite's T = 30, 8-post-period DGP, a lift confined to the
+  last 4 post periods is detected at α = 0.1 in essentially every replication
+  with `block_len=4`, versus about 0.84 with the default.
+- Blocks much shorter than the episode lose power, because several shifted
+  windows then hold a fully affected block and compete with the observed one.
+
+Two practical notes: the p-value has granularity `1/T` (a 30-period panel cannot
+reach p < 0.033), and a valid permutation test trades some power for size.
+Persistent effects are partially absorbed by the full-sample fit, so detection
+needs a clearly visible effect.
 
 ---
 
@@ -574,8 +593,8 @@ cells are flagged so you can grow or merge them before spending.
 ### What the design layer gives you
 
 Multi-method power (SC/ASC/SDID plus a weighted-average **ensemble** and a
-naive-DiD baseline), MDE in %/absolute/cumulative with CIs, an explicit 0–100
-confidence score + one-line verdict, seasonality/stability/holdout guardrails with
-plain-English warnings, a specification-tradeoff sweep, multi-cell designs,
-**post-test evaluation** (`evaluate()`), and publication-clean figures out of the
-box.
+naive-DiD baseline), MDE in %/absolute/cumulative plus a percentile interval on
+the estimated lift, an explicit 0–100 confidence score + one-line verdict,
+seasonality/stability/holdout guardrails with plain-English warnings, a
+specification-tradeoff sweep, multi-cell designs, **post-test evaluation**
+(`evaluate()`), and publication-clean figures out of the box.
